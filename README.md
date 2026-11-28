@@ -7,6 +7,7 @@ named `quarz-lang`.
 | Plugin | What it does |
 | --- | --- |
 | [long-jobs](plugins/long-jobs) | Run or wait for long commands (cargo test, builds, CI) without losing their result; a hook refuses the recurring mistakes |
+| [cog](plugins/cog) | Create a new cog: the steps from an empty repository to its first real pull request, with the skeleton's files as templates |
 
 A repository enables a plugin in its `.claude/settings.json`:
 

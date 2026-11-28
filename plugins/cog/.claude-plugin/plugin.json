@@ -1,0 +1,6 @@
+{
+  "name": "cog",
+  "description": "Create a new Quarz cog: the steps from an empty repository to its first real pull request, with the skeleton's files as templates",
+  "version": "0.1.0",
+  "author": { "name": "Quarz" }
+}

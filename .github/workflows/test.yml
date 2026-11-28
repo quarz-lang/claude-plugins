@@ -1,4 +1,4 @@
-# Runs the hooks' tests with the runner's python3.
+# Runs the hooks' tests and the templates' check with the runner's python3.
 name: Test
 
 on:
@@ -12,3 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 plugins/long-jobs/hooks/long-jobs-guard-test.py
+      - run: python3 plugins/cog/check-templates.py

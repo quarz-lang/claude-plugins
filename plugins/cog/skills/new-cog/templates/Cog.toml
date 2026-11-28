@@ -1,0 +1,6 @@
+[cog]
+name = "{{COG}}"
+version = "0.1.0"
+module = "{{MODULE}}"
+documentation = "https://{{COG}}.api.quarz.dev"
+repository = "https://github.com/quarz-lang/{{COG}}"

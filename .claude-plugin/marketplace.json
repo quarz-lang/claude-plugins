@@ -7,6 +7,11 @@
       "name": "long-jobs",
       "source": "./plugins/long-jobs",
       "description": "Run or wait for long commands (cargo test, builds, CI) without losing their result; a hook refuses the recurring mistakes"
+    },
+    {
+      "name": "cog",
+      "source": "./plugins/cog",
+      "description": "Create a new Quarz cog: the steps from an empty repository to its first real pull request, with the skeleton's files as templates"
     }
   ]
 }

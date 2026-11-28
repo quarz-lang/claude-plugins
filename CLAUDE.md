@@ -8,9 +8,12 @@ The Claude Code plugins of the Quarz repositories: a marketplace
 
 ```sh
 python3 plugins/long-jobs/hooks/long-jobs-guard-test.py
+python3 plugins/cog/check-templates.py
 ```
 
 - A change to a hook adds a case to its test.
+- A template added to or removed from the `new-cog` skill is listed in
+  `SKILL.md` and in `check-templates.py`.
 - Stage files by explicit path. Never print secrets (tokens).
 - Do not put a `Claude-Session:` line in commit messages, nor a Claude
   session URL in pull request descriptions.

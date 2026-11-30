@@ -39,7 +39,19 @@ CASES = [
     ("Write", {"file_path": "src/a.qz", "content": "class A\n  def run -> Void\n    go\n    nil\n  end\nend\n"}, "deny"),
     ("Write", {"file_path": "src/a.qz", "content": "class A\n  def run\n    go\n    nil\n  rescue E\n  end\nend\n"}, "pass"),
     ("Write", {"file_path": "crates/quarz-cli/tests/threads/a.qz", "content": VOID_METHOD}, "pass"),
+    # A method returning a procedure type is not this.
+    ("Write", {"file_path": "src/a.qz", "content": "def reporting(e: Channel[String]) -> shareable (Exception, Int?) -> Void\n  -> (x: Exception, r: Int?) { nil }\nend\n"}, "pass"),
+    ("Write", {"file_path": "src/a.qz", "content": "def make -> () -> Void\n  -> { nil }\nend\n"}, "pass"),
+    # A signature over several lines.
+    ("Write", {"file_path": "src/a.qz", "content": "def run(a: Int,\n        b: Int) -> Void\n  go\nend\n"}, "deny"),
+    ("Write", {"file_path": "src/a.qz", "content": "def run(a: Int,\n        b: Int)\n  go\n  nil\nend\n"}, "deny"),
+    ("Write", {"file_path": "src/a.qz", "content": "def run(a: Int,\n        b: Int)\n  go\nend\n"}, "pass"),
+    # A setter is not a one-line body.
+    ("Write", {"file_path": "src/a.qz", "content": "class A\n  def x=(v: Int)\n    @x = v\n    nil\n  end\nend\n"}, "deny"),
+    # Heredoc text is not code (a generator's template).
+    ("Write", {"file_path": "src/gen.qz", "content": "T = <<-EOS\n  def run -> Void\n    go\n    nil\n  end\nEOS\n"}, "pass"),
     # Test inputs that pin the explicit form, and other files.
+    ("Write", {"file_path": "src/informal/a.qz", "content": VOID_METHOD}, "deny"),
     ("Write", {"file_path": "crates/quarz-cli/tests/fixtures/void.qz", "content": VOID_METHOD + NIL_END}, "pass"),
     ("Write", {"file_path": "test/fixtures/app/src/a.qz", "content": VOID_METHOD}, "pass"),
     ("Write", {"file_path": "docs/a.md", "content": VOID_METHOD}, "pass"),
@@ -71,10 +83,19 @@ for case in CASES:
     if got != want:
         bad += 1
         print(f"FAIL want {want}, got {got}: {tool} {inp!r}")
+# A file on disk that cannot be read: the call passes.
+with tempfile.TemporaryDirectory() as d:
+    path = os.path.join(d, "src", "a.qz")
+    os.makedirs(path)
+    p = subprocess.run([sys.executable, HOOK], capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Write", "tool_input": {"file_path": path, "content": VOID_METHOD}}))
+    if '"deny"' in p.stdout or p.returncode != 0:
+        bad += 1
+        print(f"FAIL unreadable file: {p.stdout!r} {p.stderr!r}")
 for raw in ['not json', '{"tool_name": "Write"}', '{"tool_name": "Edit", "tool_input": {"file_path": 3}}']:
     p = subprocess.run([sys.executable, HOOK], capture_output=True, text=True, input=raw)
     if p.returncode != 0 or p.stdout.strip() or p.stderr:
         bad += 1
         print(f"FAIL other input: {raw!r}: {p.stdout!r} {p.stderr!r}")
-print(f"{len(CASES) + 3 - bad} passed, {bad} failed")
+print(f"{len(CASES) + 4 - bad} passed, {bad} failed")
 sys.exit(1 if bad else 0)

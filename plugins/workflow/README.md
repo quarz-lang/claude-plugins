@@ -1,0 +1,43 @@
+# workflow
+
+The rules every Quarz repository shares about commits, pull requests
+and issues, kept in one place instead of in each `CLAUDE.md`.
+
+- The `pull-requests` skill: commits, opening a draft, the description,
+  the review by an agent other than the author, what the author sends a
+  reviewing session, leaving draft, and the cleanup after a merge.
+- The `issues` skill: an issue's title and headings, the labels, how a
+  decision is recorded.
+- A `PreToolUse` hook on Bash (`hooks/workflow-guard.py`) that refuses:
+  - `git add -A`, `--all`, a pathspec naming the whole tree (`.`, `./`,
+    `*`, `:/`, `..`) and `git commit -a` (stage by explicit path; a dry
+    run, `git add -n .`, passes);
+  - a `Claude-Session:` line or a Claude session URL in the message of
+    a `git commit` or the title or body of a `gh pr create` (`gh pr
+    new`), given as an argument (a `--trailer` too) or in the file it
+    names; when the text comes from a file, standard input, a variable
+    or a command substitution, the whole call is searched as well;
+  - `gh pr create` without `--draft`;
+  - a heredoc with an unquoted delimiter whose body holds a backquote
+    or `$(`, in a call that runs `gh` or `git commit`.
+
+  It tells the code that runs from quoted text, comments and heredoc
+  bodies with the long-jobs guard's scanner (`hooks/shellscan.py`),
+  splits it into commands and reads each one's options by their shapes
+  (`-m "-a"` is a message, `-Bdev` a base), so the text of a message
+  does not count; a command is found after a reserved word (`then`,
+  `do`, `{`, `!`) and behind a command that runs it (`xargs`,
+  `timeout`, `taskset`, `flock`, ...), and a `git` or `gh` that is
+  another command's argument (`find . -name gh`) is not one. It lets
+  through whatever it cannot read: it is a guard against slips, not
+  against someone working around it (`gh api`, `eval`, `ssh`, an alias,
+  a script file are not looked into).
+
+```sh
+python3 plugins/workflow/hooks/workflow-guard-test.py
+python3 plugins/check-shared.py
+```
+
+A repository enables it with `"workflow@quarz-lang": true` under
+`enabledPlugins` in its `.claude/settings.json`, and its `CLAUDE.md`
+says when to load the two skills.

@@ -33,8 +33,31 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
   against someone working around it (`gh api`, `eval`, `ssh`, an alias,
   a script file are not looked into).
 
+- A `PreToolUse` hook on Write, Edit and MultiEdit
+  (`hooks/quarz-style-guard.py`) that refuses what a call would add to a
+  Quarz source file (`.qz`):
+  - `-> Void` as the return type of a `def` with a body, on its line or
+    on the last line of a signature over several lines: a method
+    without a return type returns Void (abstract and native methods and
+    a one-line `def f -> Void = expr` need one and keep it; a procedure
+    type, `&: (T) -> Void` or a method returning one,
+    `-> (Int) -> Void`, is not this);
+  - a line holding only `nil` just before the `end` of a method that
+    returns Void (a setter, `def x=(v)`, included).
+
+  Only what the call adds counts (an edit of code that still has them
+  passes); lines inside a heredoc are text; test inputs that pin the
+  explicit form are left alone: paths under `tests/fixtures/`,
+  `test/fixtures/`, quarz's `crates/quarz-cli/tests/` and `formal/`. A
+  file on disk it cannot read lets the call through. Not seen: a file
+  written through Bash (`cat > a.qz`), `-> Void` followed by a comment
+  on its line, an edit that adds `-> Void` to a signature without its
+  `def` in the edit's text, and a `nil` whose method's `def` is not in
+  the edit's text.
+
 ```sh
 python3 plugins/workflow/hooks/workflow-guard-test.py
+python3 plugins/workflow/hooks/quarz-style-guard-test.py
 python3 plugins/check-shared.py
 ```
 

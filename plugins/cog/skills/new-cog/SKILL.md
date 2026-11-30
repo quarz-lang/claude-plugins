@@ -11,8 +11,8 @@ The files of a skeleton are in `templates/` beside this file: start from
 them, not from another cog's files.
 
 Who does what: the maintainer creates the repository and sets its Pages;
-the session that implements the cog writes the files; quarz-manager
-reviews and merges. Follow the steps in order.
+the session that implements the cog writes the files, and they are
+reviewed as every pull request is. Follow the steps in order.
 
 ## 1. Before any file
 
@@ -90,10 +90,12 @@ hide that.
 
 ## 5. After the skeleton
 
-- Each part of the cog is its own draft pull request, reviewed by
-  quarz-manager, as in every Quarz repository.
-- Issues of the cog live in its repository, in the format of Quarz's
-  CLAUDE.md ("Issues").
+- Each part of the cog is its own draft pull request, reviewed before
+  it leaves draft, as in every Quarz repository (the `pull-requests`
+  skill of the `workflow` plugin, which the skeleton's settings
+  enable).
+- Issues of the cog live in its repository, in the format of the
+  `issues` skill.
 - A file taken from elsewhere (a specification's example, a test
   vector) is kept with its source, its commit and whatever its license
   requires.

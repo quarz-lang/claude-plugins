@@ -6,8 +6,9 @@ description: Commit, push, open, describe, review, update or clean up after a pu
 # Commits and pull requests
 
 The rules every Quarz repository shares. A repository's `CLAUDE.md`
-says which local checks its changes run; this skill says the rest. A
-hook of this plugin refuses four mistakes outright (marked **hook**).
+(or a skill it names: quarz's `local-checks`) says which local checks
+its changes run; this skill says the rest. A hook of this plugin refuses
+four mistakes outright (marked **hook**).
 
 ## 1. Commits
 
@@ -20,8 +21,8 @@ hook of this plugin refuses four mistakes outright (marked **hook**).
 - No `Claude-Session:` line in a commit message, and no Claude session
   URL (`https://claude.ai/code/session_...`) in a pull request's
   description (**hook**). Leave the ones already there as they are.
-- Never print secrets (tokens, credentials); leave credential commands
-  to the user.
+- Never print secrets (tokens, credentials). Leave credential commands
+  to the user (`! command`) unless they ask.
 
 ## 2. Opening one
 
@@ -92,7 +93,8 @@ marks a pull request ready and merges it; the author never does.
   commits is fine at any stage (amend or rebase as needed, onto main
   too): the merge names the head commit it was approved on.
 - A rebase onto main that applied without conflicts needs no local
-  rerun: CI runs on the new head. Rerun the affected tests locally when
+  rerun of the full suite: CI runs it on the new head. Rerun the
+  affected tests locally when
   the rebase resolved a conflict or main changed a path the branch
   touches.
 - CI must be green before the pull request leaves draft.

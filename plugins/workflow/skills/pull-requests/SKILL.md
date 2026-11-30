@@ -14,8 +14,8 @@ four mistakes outright (marked **hook**).
 
 - Commit and push at good stopping points, on a branch (never on main).
 - Stage files by explicit path. **Hook:** `git add -A`, `--all`, a
-  pathspec that names the whole tree (`.`, `./`, `*`), `git add -u`
-  without a path and `git commit -a` are refused.
+  pathspec that names the whole tree (`.`, `./`, `*`) and
+  `git commit -a` are refused.
 - The message says what changed and why, with measured numbers for
   performance work.
 - No `Claude-Session:` line in a commit message, and no Claude session

@@ -5,8 +5,8 @@ skill).
 Denies four mistakes the repositories' rules name, which prose did not
 prevent:
 1. Staging everything: `git add -A`, `--all`, a pathspec that names the
-   whole tree (`.`, `./`, `*`, `:/`, ...), `git add -u` without a path,
-   and `git commit -a`: files are staged by explicit path.
+   whole tree (`.`, `./`, `*`, `:/`, ...) and `git commit -a`: files are
+   staged by explicit path. (A dry run, `-n`, passes.)
 2. A Claude session line in what is being published: `Claude-Session:`
    or a `claude.ai/code/session_...` URL in the message of a
    `git commit` or in the title or body of a `gh pr create`, given as
@@ -214,17 +214,18 @@ def commands(code: str, quoted: list) -> list:
 # reserved words, a brace, a negation.
 BEFORE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time",
           "fi", "done", "coproc"}
-# Commands that show or look up their arguments and run none of them.
-INERT = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "man", "which",
-         "type", "whereis", "ls", "apt", "apt-get", "brew", "dnf", "pacman", "mise"}
+# Commands that run the command given after their own arguments.
+RUNNERS = {"env", "command", "exec", "nohup", "sudo", "doas", "xargs", "nice", "ionice",
+           "timeout", "taskset", "flock", "stdbuf", "setsid", "chrt", "numactl", "watch"}
 
 
 def program(words: list) -> tuple:
     """The program a command runs (`git`, `gh`, or '') and its
-    arguments: past reserved words and variable assignments, and past
-    whatever command runs it (`xargs git add`, `timeout 60 gh ...`,
-    `taskset -c 4,5 git ...`), unless that command runs none of its
-    arguments."""
+    arguments: past reserved words and variable assignments, and, when
+    the command is one that runs another (`xargs git add`,
+    `timeout 60 gh ...`, `taskset -c 4,5 git ...`), the first `git` or
+    `gh` among its words. A `git` or `gh` that is another command's
+    argument (`find . -name gh`, `cp git gh`) is not a program."""
     k = 0
     while k < len(words):
         w = words[k]
@@ -235,11 +236,16 @@ def program(words: list) -> tuple:
             k += 2 if w.endswith("=") and words[k + 1:k + 2] == [UNKNOWN] else 1
         else:
             break
-    if k >= len(words) or os.path.basename(words[k]) in INERT:
+    if k >= len(words) or UNKNOWN in words[k]:
         return "", []
-    for j in range(k, len(words)):
-        if os.path.basename(words[j]) in ("git", "gh") and UNKNOWN not in words[j]:
-            return os.path.basename(words[j]), words[j + 1:]
+    name = os.path.basename(words[k])
+    if name in ("git", "gh"):
+        return name, words[k + 1:]
+    # (`command -v git` looks a name up and runs nothing.)
+    if name in RUNNERS and words[k + 1:k + 2] not in (["-v"], ["-V"]):
+        for j in range(k + 1, len(words)):
+            if os.path.basename(words[j]) in ("git", "gh") and UNKNOWN not in words[j]:
+                return os.path.basename(words[j]), words[j + 1:]
     return "", []
 
 
@@ -379,12 +385,12 @@ def check(data: dict) -> None:
             here = dirs + [os.path.join(cwd, os.path.expanduser(d)) for d in given if UNKNOWN not in d]
             if sub in ("add", "stage"):
                 o = Options(rest, "", ADD_LONG)
-                if (o.has("-A", "--all", "--al", "--no-ignore-removal")
-                        or any(p in EVERYTHING for p in o.rest)
-                        or (o.has("-u", "--update") and not o.rest)):
-                    deny("`git add -A`, `--all`, `.` (or `-u` without a path) stages "
-                         "whatever is in the tree: stage the files by explicit path "
-                         "(`git add path ...`).")
+                # (A dry run stages nothing.)
+                if not o.has("-n", "--dry-run") and (
+                        o.has("-A", "--all", "--al", "--no-ignore-removal")
+                        or any(p in EVERYTHING for p in o.rest)):
+                    deny("`git add -A`, `--all` or `.` stages whatever is in the tree: "
+                         "stage the files by explicit path (`git add path ...`).")
             elif sub == "commit":
                 commits = True
                 o = Options(rest, COMMIT_SHORT, COMMIT_LONG, COMMIT_ATTACHED)
@@ -396,7 +402,8 @@ def check(data: dict) -> None:
         else:
             runs_gh = True
             o = Options(args, CREATE_SHORT, CREATE_LONG)
-            if o.rest[:2] not in (["pr", "create"], ["pr", "new"]):
+            # (Asking for its help opens nothing.)
+            if o.rest[:2] not in (["pr", "create"], ["pr", "new"]) or o.has("-h", "--help"):
                 continue
             if texts_hold_session(o.given("-t", "--title", "-b", "--body"),
                                   o.given("-F", "--body-file"), dirs):

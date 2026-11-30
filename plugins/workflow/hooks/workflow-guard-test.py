@@ -128,8 +128,8 @@ CASES = [
     ('gh -R o/r pr create -t t -b b', "deny"),
     ('gh pr new -d -t t -b b', "pass"),
     ('git stage -A', "deny"),
-    ('git add -u', "deny"),
-    ('git add --update', "deny"),
+    ('git add -u', "pass"),
+    ('git add --update', "pass"),
     ('git add -u src/a.rs', "pass"),
     ('git add ..', "deny"),
     ('git add -- .', "deny"),
@@ -183,6 +183,8 @@ CASES = [
     ('echo git add -A', "pass"),
     ('grep -rn "x" git add -A', "pass"),
     ('man git add -A', "pass"),
+    ('tool --vcs git add .', "pass"),
+    ('docker run img git add -A', "pass"),
     ('which git', "pass"),
     ('command -v git', "pass"),
     # Text that reaches the message indirectly.
@@ -227,6 +229,36 @@ CASES = [
     ('x=`git add -A`', "deny"),
     ('echo "$(git add -A)"', "deny"),
     ('gh pr comment 3 -F - <<EOF\nplain\nEOF', "pass"),
+    # --- Found by the review of the third version: ordinary commands. ---
+    ('gh pr create --help', "pass"),
+    ('gh pr create -h', "pass"),
+    ('git add -n .', "pass"),
+    ('git add -A --dry-run', "pass"),
+    ('git diff --name-only | xargs -r git add -u --', "pass"),
+    ('xargs git add -u', "pass"),
+    ('git add -u --pathspec-from-file=list', "pass"),
+    ('cat > f <<EOF\nRan `x`\nEOF\nfind . -name gh', "pass"),
+    ('cat > f <<EOF\nRan `x`\nEOF\ncp git gh', "pass"),
+    ('cat > f <<EOF\nRan `x`\nEOF\ncommand -v gh', "pass"),
+    ('cat > f <<EOF\nRan `x`\nEOF\ngh pr list', "deny"),
+    ('git log --oneline -- .', "pass"),
+    ('git diff -- .', "pass"),
+    ('git restore .', "pass"),
+    ('git checkout -- .', "pass"),
+    ('git status .', "pass"),
+    ('git rm -r --cached .', "pass"),
+    ('git worktree add .', "pass"),
+    ('git config alias.x "add -A"', "pass"),
+    ('gh issue create -t "pr create" -b b', "pass"),
+    ('gh search prs create', "pass"),
+    ("git commit -m 'costs $5'", "pass"),
+    # (What the mutations showed untested.)
+    ('git commit -m x -- -a', "pass"),
+    ('gh pr create -t t -b b -- --draft', "deny"),
+    ('x=`gh pr comment 3 -F - <<EOF\nRan $(date)\nEOF\n`', "deny"),
+    ('git commit -F ~/MSG', "deny", {"MSG": "s\n\nClaude-Session: x\n"}),
+    ('git commit -F ~/MSG', "pass", {"MSG": "s\n"}),
+    ('git commit --al -m x', "deny"),
     # Not a command at all.
     ('ls', "pass"),
     ('', "pass"),
@@ -239,7 +271,9 @@ def run(cmd, files):
             os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
+        # (HOME is the directory too, for `~`.)
         p = subprocess.run([sys.executable, HOOK], capture_output=True, text=True,
+                           env=dict(os.environ, HOME=d),
                            input=json.dumps({"tool_name": "Bash", "cwd": d,
                                              "tool_input": {"command": cmd}}))
     if p.returncode != 0 or p.stderr:

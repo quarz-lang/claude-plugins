@@ -38,6 +38,8 @@ python3 plugins/workflow/hooks/workflow-guard-test.py
 python3 plugins/check-shared.py
 ```
 
-A repository enables it with `"workflow@quarz-lang": true` under
+A repository names it with `"workflow@quarz-lang": true` under
 `enabledPlugins` in its `.claude/settings.json`, and its `CLAUDE.md`
-says when to load the two skills.
+says when to load the two skills. It is installed on each machine
+(`/plugin install workflow@quarz-lang`; the repository's README has
+the steps).

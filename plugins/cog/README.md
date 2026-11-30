@@ -12,7 +12,9 @@ and carried over what did not belong (a hand-written version constant,
 twice). The templates hold only what every cog needs, with `{{...}}`
 for what differs.
 
-Enabled where cogs are created from (Quarz's repository):
+Named in the settings of the repository cogs are created from
+(Quarz's), and installed on each machine (`/plugin install
+cog@quarz-lang`; the repository's README has the steps):
 
 ```json
 { "enabledPlugins": { "cog@quarz-lang": true } }

@@ -23,8 +23,10 @@ python3 plugins/check-shared.py
 - Stage files by explicit path. Never print secrets (tokens).
 - Do not put a `Claude-Session:` line in commit messages, nor a Claude
   session URL in pull request descriptions.
-- Do not install a plugin into `~/.claude` to try it: the repositories
-  enable it through their settings.
+- Installing a plugin on a machine is the user's step (`/plugin
+  install <name>@quarz-lang`, the README): a session does not change
+  `~/.claude`. A repository's settings name the plugins; they do not
+  install them.
 
 ## Pull requests and issues
 

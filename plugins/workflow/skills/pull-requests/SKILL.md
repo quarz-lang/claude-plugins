@@ -41,9 +41,9 @@ four mistakes outright (marked **hook**).
 - The description says what was verified (which checks, with their
   counts), which case of the repository's local checks the change was,
   which review it had, and `Closes #N` for an issue it fixes.
-- It says whether a public signature or behaviour changed; when one
-  did, the dependants' tests are run too (for a cog: the cogs that
-  require it, and bezel's `cli/` with its generated application).
+- It says whether a public signature or behaviour changed. When one
+  did, run the dependants' tests too (for a cog: the cogs that require
+  it, and bezel's `cli/` with its generated application) and say so.
 - To change a body later, fetch it through `gh api` and a JSON tool,
   not `gh pr view -q .body`: the latter decodes `\uXXXX` and the body
   comes back altered.
@@ -53,7 +53,7 @@ four mistakes outright (marked **hook**).
 - Before the pull request leaves draft (commits on a draft are fine
   without it), the branch's diff is reviewed by an agent other than its
   author: a fresh subagent, or another session that reviews the pull
-  request (the one that merges it). Either reads the diff, not the
+  request. Either reads the diff, not the
   author's conclusions, against the repository's review checklist when
   it has one (`.claude/review-checklist.md`), for correctness bugs. One
   such review is enough; the pull request says which it was.
@@ -73,8 +73,7 @@ four mistakes outright (marked **hook**).
 ## 4. When another session reviews the pull request
 
 Where the review is another session's (not a subagent's of the author),
-the author gives it what it needs to review, and later merge, the exact
-commit:
+the author gives it what it needs to review the exact commit:
 
 - Send the review request when the draft opens, in parallel with CI,
   not after it. Before sending: `gh pr view N --json mergeable` says

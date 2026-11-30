@@ -67,9 +67,10 @@ Known limits, accepted as rare:
 }
 ```
 
-Claude Code offers to install the marketplace and the plugin when the
-repository is opened. A running session loads the hook after `/hooks`
-or a restart; `sleep 1 &` is then denied.
+The settings name the plugin; they do not install it. On each machine,
+once, the user runs `/plugin install long-jobs@quarz-lang` (the
+repository's README has the steps for all the plugins), and a running
+session `/reload-plugins`; `sleep 1 &` is then denied.
 
 ## Testing
 

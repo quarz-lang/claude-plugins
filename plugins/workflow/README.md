@@ -9,18 +9,25 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
 - The `issues` skill: an issue's title and headings, the labels, how a
   decision is recorded.
 - A `PreToolUse` hook on Bash (`hooks/workflow-guard.py`) that refuses:
-  - `git add -A`, `--all`, `.` and `git commit -a` (stage by explicit
-    path);
+  - `git add -A`, `--all`, a pathspec naming the whole tree (`.`, `./`,
+    `*`, `:/`, `..`), `git add -u` without a path, and `git commit -a`
+    (stage by explicit path);
   - a `Claude-Session:` line or a Claude session URL in the message of
-    a `git commit` or the text of a `gh pr create`, given in the
-    command or in the file it names;
+    a `git commit` or the title or body of a `gh pr create` (`gh pr
+    new`), given as an argument or in the file it names; when the text
+    comes from standard input or a command substitution, the whole call
+    is searched;
   - `gh pr create` without `--draft`;
   - a heredoc with an unquoted delimiter whose body holds a backquote
     or `$(`, in a call that runs `gh` or `git commit`.
 
-  It reads the command as the shell does (`hooks/shellscan.py`, the
-  scanner of the long-jobs guard), so the text of a message or a
-  comment does not count, and lets through whatever it cannot parse.
+  It tells the code that runs from quoted text, comments and heredoc
+  bodies with the long-jobs guard's scanner (`hooks/shellscan.py`),
+  splits it into commands and reads each one's options by their shapes
+  (`-m "-a"` is a message, `-Bdev` a base), so the text of a message
+  does not count. It lets through whatever it cannot read: it is a
+  guard against slips, not against someone working around it (`gh api`,
+  an alias, a script file are not looked into).
 
 ```sh
 python3 plugins/workflow/hooks/workflow-guard-test.py

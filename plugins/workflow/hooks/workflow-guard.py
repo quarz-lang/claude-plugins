@@ -10,9 +10,10 @@ prevent:
 2. A Claude session line in what is being published: `Claude-Session:`
    or a `claude.ai/code/session_...` URL in the message of a
    `git commit` or in the title or body of a `gh pr create`, given as
-   an argument or in the file `-F`/`--file`/`--body-file` names. (When
-   the text comes from standard input or from a command substitution,
-   the whole call is searched.)
+   an argument (a `--trailer` too) or in the file `-F`/`--file`/
+   `--body-file` names. (When the text comes from a file, standard
+   input, a variable or a command substitution, the whole call is
+   searched as well.)
 3. `gh pr create` without `--draft`: every pull request opens as a
    draft.
 4. A heredoc with an unquoted delimiter whose body holds a backquote or
@@ -68,9 +69,10 @@ class Recording(Scanner):
     def __init__(self, cmd: str, quoted: list = None, state: dict = None) -> None:
         super().__init__(cmd, quoted)
         # Shared with the scanners of nested texts: the delimiters of
-        # expanding heredocs, and whether each heredoc opened was quoted
-        # (by delimiter, in the order they were opened).
-        self.state = {"expanding": [], "opened": {}} if state is None else state
+        # expanding heredocs, and, for each `code` being read (a
+        # substitution's is its own), the heredocs opened and not yet
+        # given their bodies: (delimiter, quoted).
+        self.state = {"expanding": [], "levels": []} if state is None else state
 
     def child(self, text: str) -> "Recording":
         return Recording(text, self.quoted, self.state)
@@ -82,24 +84,35 @@ class Recording(Scanner):
             # out: whether its delimiter is quoted is known only here.)
             m = HEREDOC.match(self.s, self.i)
             word = re.sub(r"\\(.)|['\"]", r"\1", m.group(2)) if m else ""
-            if m and not word[:1].isdigit():
+            if m and not word[:1].isdigit() and self.state["levels"]:
                 quoted = re.search(r"['\"\\]", m.group(2)) is not None
-                self.state["opened"].setdefault(word, []).append(quoted)
+                self.state["levels"][-1].append((word, quoted))
         return found
 
     def bodies(self, pending: list) -> None:
         for word, dash in pending:
             start = self.i
             super().bodies([(word, dash)])
-            opened = self.state["opened"].get(word)
             # (Not recorded: taken as quoted, so that nothing is refused
             # on a guess.)
-            quoted = opened.pop(0) if opened else True
+            level = self.state["levels"][-1] if self.state["levels"] else []
+            quoted = True
+            for k, (opened, was_quoted) in enumerate(level):
+                if opened == word:
+                    quoted = was_quoted
+                    del level[k]
+                    break
             if not quoted and EXPANDS.search(self.s[start:self.i]):
                 self.state["expanding"].append(word)
 
     def code(self, closer: bool = False) -> str:
-        inner = super().code(closer)
+        # (A heredoc opened in a substitution that ends before its body
+        # is never given one: what this level opened ends with it.)
+        self.state["levels"].append([])
+        try:
+            inner = super().code(closer)
+        finally:
+            self.state["levels"].pop()
         return SUB + inner + SUB_END if closer else inner
 
     def mark(self, text: str, out: list, double: bool = False) -> str:
@@ -197,24 +210,37 @@ def commands(code: str, quoted: list) -> list:
     return found
 
 
-# Commands that run the command given after their own options.
-WRAPPERS = {"env", "command", "exec", "time", "nohup", "sudo", "xargs", "nice"}
+# What may stand before a command's name without being it: the shell's
+# reserved words, a brace, a negation.
+BEFORE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time",
+          "fi", "done", "coproc"}
+# Commands that show or look up their arguments and run none of them.
+INERT = {"echo", "printf", "grep", "egrep", "fgrep", "rg", "cat", "man", "which",
+         "type", "whereis", "ls", "apt", "apt-get", "brew", "dnf", "pacman", "mise"}
 
 
 def program(words: list) -> tuple:
-    """The program a command runs and its arguments: past the variable
-    assignments before it, and past a wrapper (`xargs git add`)."""
+    """The program a command runs (`git`, `gh`, or '') and its
+    arguments: past reserved words and variable assignments, and past
+    whatever command runs it (`xargs git add`, `timeout 60 gh ...`,
+    `taskset -c 4,5 git ...`), unless that command runs none of its
+    arguments."""
     k = 0
-    while k < len(words) and re.match(r"[A-Za-z_]\w*=", words[k]):
-        k += 1
-    if k < len(words) and os.path.basename(words[k]) in WRAPPERS:
-        for j in range(k + 1, len(words)):
-            if os.path.basename(words[j]) in ("git", "gh"):
-                k = j
-                break
-    if k >= len(words) or UNKNOWN in words[k]:
+    while k < len(words):
+        w = words[k]
+        if w in BEFORE:
+            k += 1
+        elif re.match(r"[A-Za-z_]\w*=", w):
+            # (`B=$(x)`: the scanner sets the substitution apart.)
+            k += 2 if w.endswith("=") and words[k + 1:k + 2] == [UNKNOWN] else 1
+        else:
+            break
+    if k >= len(words) or os.path.basename(words[k]) in INERT:
         return "", []
-    return os.path.basename(words[k]), words[k + 1:]
+    for j in range(k, len(words)):
+        if os.path.basename(words[j]) in ("git", "gh") and UNKNOWN not in words[j]:
+            return os.path.basename(words[j]), words[j + 1:]
+    return "", []
 
 
 class Options:
@@ -304,7 +330,8 @@ def session_in_file(path: str, dirs: list) -> bool:
         if os.path.isfile(full):
             with open(full, "rb") as f:
                 text = f.read(2_000_000).decode("utf-8", "replace")
-            return SESSION.search(text) is not None
+            if SESSION.search(text):
+                return True
     return False
 
 
@@ -329,13 +356,16 @@ def check(data: dict) -> None:
         if name in ("git", "gh"):
             programs.append((name, args))
 
-    # (Texts whose content is not in an argument: standard input, or a
-    # command substitution's output. The whole call is searched then.)
+    # (A text whose content is not in an argument, a substitution's
+    # output or a variable's value, or that comes from a file, which
+    # the call itself may write or which standard input stands for: the
+    # whole call is searched then, beside the file as it is now.)
     def texts_hold_session(values: list, files: list, here: list) -> bool:
         if any(SESSION.search(v) for v in values):
             return True
-        if any(UNKNOWN in v for v in values) or any(f in ("-", "/dev/stdin") or UNKNOWN in f for f in files):
-            return SESSION.search(cmd) is not None
+        if files or any(UNKNOWN in v or "$" in v for v in values):
+            if SESSION.search(cmd):
+                return True
         return any(session_in_file(f, here) for f in files)
 
     session_reason = (
@@ -361,7 +391,7 @@ def check(data: dict) -> None:
                 if o.has("-a", "--all", "--al"):
                     deny("`git commit -a` stages every tracked change: stage the files "
                          "by explicit path (`git add path ...`), then commit.")
-                if texts_hold_session(o.given("-m", "--message"), o.given("-F", "--file"), here):
+                if texts_hold_session(o.given("-m", "--message", "--trailer"), o.given("-F", "--file"), here):
                     deny(session_reason)
         else:
             runs_gh = True
@@ -371,7 +401,8 @@ def check(data: dict) -> None:
             if texts_hold_session(o.given("-t", "--title", "-b", "--body"),
                                   o.given("-F", "--body-file"), dirs):
                 deny(session_reason)
-            if not o.has("-d") and o.flags.get("--draft", "false") == "false":
+            # (`--draft=0`, `=f`, `=false`, any case: gh reads them as false.)
+            if not o.has("-d") and o.flags.get("--draft", "false").lower() in ("false", "f", "0"):
                 deny("`gh pr create` without `--draft`: every pull request opens as a "
                      "draft, and leaving draft is the reviewer's step.")
 

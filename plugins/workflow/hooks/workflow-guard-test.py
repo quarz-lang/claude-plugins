@@ -157,6 +157,76 @@ CASES = [
     ("bash -c 'gh pr comment 3 -F - <<EOF\nRan `x`\nEOF'", "deny"),
     ('gh issue comment 3 --body-file - <<EOF\nCosts $((1+1)) and \\$(5).\nEOF', "pass"),
     ('gh issue comment 3 --body-file - <<-EOF\n\tRan `x`\n\tEOF', "deny"),
+    # --- Found by the review of the second version. ---
+    # A command after a reserved word, a brace, a negation.
+    ('if true; then git add -A; fi', "deny"),
+    ('if x; then :; else git add .; fi', "deny"),
+    ('for d in a b; do git -C $d add -A; done', "deny"),
+    ('while true; do git commit -am x; done', "deny"),
+    ('{ git add -A; }', "deny"),
+    ('f() { git add .; }; f', "deny"),
+    ('! git add -A', "deny"),
+    ('if git add -A; then :; fi', "deny"),
+    ('if ! gh pr create -t t -b b; then echo no; fi', "deny"),
+    ('true && { gh pr create -t t -b b; }', "deny"),
+    ('if true; then gh pr comment 3 -F - <<EOF\nRan `x`\nEOF\nfi', "deny"),
+    ('if true; then git add a.rs; fi', "pass"),
+    # Run by another command.
+    ('timeout 60 gh pr create -t t -b b', "deny"),
+    ('taskset -c 4,5 git add -A', "deny"),
+    ('flock /tmp/l git commit -am x', "deny"),
+    ('cat <<EOF | timeout 9 gh pr comment 3 -F -\nRan `x`\nEOF', "deny"),
+    ('timeout 60 gh pr create --draft -t t -b b', "pass"),
+    ('A=1 B=$(x) git add .', "deny"),
+    ('A=1 B=$(x) git add a.rs', "pass"),
+    # (Shown or looked up, not run.)
+    ('echo git add -A', "pass"),
+    ('grep -rn "x" git add -A', "pass"),
+    ('man git add -A', "pass"),
+    ('which git', "pass"),
+    ('command -v git', "pass"),
+    # Text that reaches the message indirectly.
+    ('M="s Claude-Session: x"; git commit -m "$M"', "deny"),
+    (f'B="{URL}"; gh pr create --draft -t t -b "$B"', "deny"),
+    (f'B="{URL}"; gh pr create --draft -t t -b $B', "deny"),
+    ("cat > /tmp/wg-msg <<'EOF'\ns\n\nClaude-Session: x\nEOF\ngit commit -F /tmp/wg-msg", "deny"),
+    ("printf 's\\n\\nClaude-Session: x\\n' > OLD && git commit -F OLD", "deny", {"OLD": "clean\n"}),
+    ('M="subject"; git commit -m "$M"', "pass"),
+    ("git commit --trailer 'Claude-Session: x' -m s", "deny"),
+    ("git commit --trailer 'Reviewed-by: a' -m s", "pass"),
+    (f'git commit --message "s\n\n{URL}"', "deny"),
+    ('git commit --message "s"', "pass"),
+    (f"git commit -F /dev/stdin <<'EOF'\ns\n{URL}\nEOF", "deny"),
+    # The file is looked for wherever the command may run.
+    ('cd both && git commit -F M2', "deny", {"M2": "clean\n", "both/M2": "s\n\nClaude-Session: x\n"}),
+    ('git -C wt commit -F MSG', "deny", {"wt/MSG": "s\n\nClaude-Session: x\n"}),
+    ('cd wt && git commit -F MSG', "deny", {"wt/MSG": "s\n\nClaude-Session: x\n"}),
+    ('cd wt && git commit -F MSG', "pass", {"wt/MSG": "s\n"}),
+    ('cd wt && gh pr create --draft -t t --body-file B', "deny", {"wt/B": f"{URL}\n"}),
+    # gh's false values.
+    ('gh pr create --draft=0 -t t -b b', "deny"),
+    ('gh pr create --draft=F -t t -b b', "deny"),
+    ('gh pr create --draft=False -t t -b b', "deny"),
+    ('gh pr create --draft=1 -t t -b b', "pass"),
+    # A heredoc opened in a substitution that ends before its body.
+    ("echo $(cat <<EOF) > x; gh pr comment 3 -F - <<'EOF'\nRan `x`\nEOF", "pass"),
+    # --- What the reviews' mutations showed untested. ---
+    ('git add -- src/a.rs', "pass"),
+    ('git add --al', "deny"),
+    ('git add ./.', "deny"),
+    ('git add "**"', "deny"),
+    ("git add ':(top)'", "deny"),
+    ('git commit -m x -- .', "pass"),
+    ('git add a.rs 2>/dev/null', "pass"),
+    ('git add a.rs &>/dev/null', "pass"),
+    ('git add a.rs > . 2>&1', "pass"),
+    ('git add -A 2>/dev/null', "deny"),
+    ('gh pr create -t t -b b &> log', "deny"),
+    ('gh pr create -t t -b b >log 2>&1 -d', "pass"),
+    ('git add `echo -A`', "pass"),
+    ('x=`git add -A`', "deny"),
+    ('echo "$(git add -A)"', "deny"),
+    ('gh pr comment 3 -F - <<EOF\nplain\nEOF', "pass"),
     # Not a command at all.
     ('ls', "pass"),
     ('', "pass"),
@@ -166,6 +236,7 @@ CASES = [
 def run(cmd, files):
     with tempfile.TemporaryDirectory() as d:
         for name, text in (files or {}).items():
+            os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
             with open(os.path.join(d, name), "w") as f:
                 f.write(text)
         p = subprocess.run([sys.executable, HOOK], capture_output=True, text=True,

@@ -26,9 +26,12 @@ python3 plugins/check-shared.py
 - Do not install a plugin into `~/.claude` to try it: the repositories
   enable it through their settings.
 
-## Pull requests
+## Pull requests and issues
 
-- Work on a branch and open a draft pull request with the first commit.
-- Review the branch's diff with a fresh subagent before the pull request
-  leaves draft, and fix what it finds that needs no decision.
-- The description says what was verified. quarz-manager merges.
+The `pull-requests` and `issues` skills of this repository's own
+`workflow` plugin (`plugins/workflow/skills/`): read them as files here
+when the plugin is not enabled in the session. In short: work on a
+branch, open a draft pull request with the first commit, have the
+branch's diff reviewed by an agent other than its author before it
+leaves draft, fix what the review finds that needs no decision, and say
+in the description what was verified.

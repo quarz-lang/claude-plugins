@@ -25,26 +25,30 @@ A repository names the plugins it wants in its `.claude/settings.json`:
 }
 ```
 
-That alone does not load them. On each machine, once, the user
-installs each plugin, in Claude Code:
+On the machine these plugins were first used on, that alone did not
+load them (2026-11-30): its copy of the marketplace predated two of the
+three, and a session started afresh loaded only the plugins that had
+been installed, not the others the settings named — without a word.
+Whether a machine that has never seen the marketplace is offered the
+install when a repository is opened was not observed. So, on each
+machine, the user makes sure once, in Claude Code:
 
-```
-/plugin install workflow@quarz-lang
-/plugin install long-jobs@quarz-lang
-/plugin install cog@quarz-lang
-/reload-plugins
-```
+1. the machine's copy of the marketplace is current (`/plugin`, the
+   `quarz-lang` marketplace: update it), and again whenever a plugin is
+   added to this repository;
+2. each plugin is installed:
 
-- A session started before the install runs `/reload-plugins` (or is
-  restarted); a new session loads what is installed.
-- A plugin added to this repository later is installed the same way: a
-  machine's copy of the marketplace does not follow the repository by
-  itself (`/plugin` updates it).
-- To see that it took: the skills are in the session's list as
-  `workflow:pull-requests`, `workflow:issues`, `long-jobs:long-jobs`
-  and `cog:new-cog`, and in a scratch directory `git add -A` is refused
-  by the workflow hook, `pgrep -f name` by the long-jobs one.
+   ```
+   /plugin install workflow@quarz-lang
+   /plugin install long-jobs@quarz-lang
+   /plugin install cog@quarz-lang
+   ```
 
-Found on 2026-11-30: with the settings alone, a machine whose
-marketplace copy predated a plugin loaded neither its skills nor its
-hook, in any session, without a word.
+3. a session that was already running loads them with
+   `/reload-plugins` (a session started afterwards needs nothing).
+
+To see that it took: the skills are in the session's list as
+`workflow:pull-requests`, `workflow:issues`, `long-jobs:long-jobs` and
+`cog:new-cog`, and in a scratch directory `git add -A` is refused by
+the workflow hook, `pgrep -f name` by the long-jobs one. Three sessions
+were checked this way after the steps above.

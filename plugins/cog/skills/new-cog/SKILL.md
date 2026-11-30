@@ -93,7 +93,7 @@ hide that.
 - Each part of the cog is its own draft pull request, reviewed before
   it leaves draft, as in every Quarz repository (the `pull-requests`
   skill of the `workflow` plugin, which the skeleton's settings
-  enable).
+  name and each machine has installed).
 - Issues of the cog live in its repository, in the format of the
   `issues` skill.
 - A file taken from elsewhere (a specification's example, a test

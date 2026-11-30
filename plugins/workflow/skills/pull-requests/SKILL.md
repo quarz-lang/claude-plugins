@@ -41,6 +41,9 @@ four mistakes outright (marked **hook**).
 - The description says what was verified (which checks, with their
   counts), which case of the repository's local checks the change was,
   which review it had, and `Closes #N` for an issue it fixes.
+- It says whether a public signature or behaviour changed; when one
+  did, the dependants' tests are run too (for a cog: the cogs that
+  require it, and bezel's `cli/` with its generated application).
 - To change a body later, fetch it through `gh api` and a JSON tool,
   not `gh pr view -q .body`: the latter decodes `\uXXXX` and the body
   comes back altered.
@@ -67,22 +70,24 @@ four mistakes outright (marked **hook**).
   request's scope is filed as an issue (the `issues` skill), not fixed
   in that pull request nor left in a comment.
 
-## 4. When another session reviews and merges
+## 4. When another session reviews the pull request
 
-In the quarz-lang repositories the reviewing session (quarz-manager)
-marks a pull request ready and merges it; the author never does.
+Where the review is another session's (not a subagent's of the author),
+the author gives it what it needs to review, and later merge, the exact
+commit:
 
 - Send the review request when the draft opens, in parallel with CI,
   not after it. Before sending: `gh pr view N --json mergeable` says
   `MERGEABLE`, and a CI run exists for the head.
 - Give the full head commit, pasted from a command's output, never
-  typed. The merge names that commit: after any push, say the new head
-  first, before looking at its CI.
+  typed. After any push, say the new head first, before looking at its
+  CI.
 - Then follow the CI run to its end and report it unasked, a failure
   first.
-- State whether a public signature or behaviour changed; when one did,
-  run the dependants' tests (for a cog: the cogs that require it, and
-  bezel's `cli/` with its generated application).
+
+Who marks a pull request ready and who merges it is an arrangement
+between the sessions at work, not a rule of the repositories: it is in
+their own notes.
 
 ## 5. Leaving draft, and after
 

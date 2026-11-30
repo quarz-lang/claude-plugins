@@ -411,7 +411,7 @@ def check(data: dict) -> None:
             # (`--draft=0`, `=f`, `=false`, any case: gh reads them as false.)
             if not o.has("-d") and o.flags.get("--draft", "false").lower() in ("false", "f", "0"):
                 deny("`gh pr create` without `--draft`: every pull request opens as a "
-                     "draft, and leaving draft is the reviewer's step.")
+                     "draft, and leaves draft after its review.")
 
     if expanding and (runs_gh or commits):
         deny(f"The heredoc `<<{expanding[0]}` has an unquoted delimiter and its body "

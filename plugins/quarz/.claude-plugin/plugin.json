@@ -1,6 +1,6 @@
 {
   "name": "quarz",
-  "description": "Write Quarz programs: the differences from Ruby that the checker refuses, the idioms that replace them, and how to find the standard library (for Quarz 0.1.0)",
+  "description": "Write Quarz programs: the Ruby and Crystal habits the checker refuses with their Quarz forms, frequent errors, concurrency and the standard library (for Quarz 0.1.0)",
   "version": "0.1.0",
   "author": { "name": "Quarz" }
 }

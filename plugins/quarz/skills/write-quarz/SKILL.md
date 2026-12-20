@@ -33,7 +33,9 @@ https://api.quarz.dev.
 |---|---|
 | `def f(a, b = 1, k:)` | `def f(a: Int, b: Int = 1, *, k: Bool) -> String`. Every parameter has a type. Keyword-only parameters come after `*`. No `-> T` means the method returns nothing (`Void`) |
 | `@x = 1` in `initialize` creates the field | Declare fields in the class body: `@x: Int`, or `var @x: Int` when it is reassigned. `def initialize(@x: Int); end` assigns a field from a parameter |
-| `arr << x`, `arr.push(x)`, `h[k] = v`, `h[k] += 1`, `str << "a"`, `sort!` | `Array`, `Hash`, `Set` and `String` are immutable. Rebind: `arr = arr.push(x)`, `h = h.put(k, v)`, `h = h.update(k) { \|v\| (v \|\| 0) + 1 }`. To build one step by step, use a builder: `Array.build { \|b\| b << x }`, `String.build`, `Hash.build` |
+| `arr << x`, `h[k] = v`, `h[k] += 1`, `str << "a"` | `Array`, `Hash`, `Set` and `String` are immutable. Rebind: `arr = arr.push(x)`, `h = h.put(k, v)`, `h = h.update(k) { \|v\| (v \|\| 0) + 1 }` |
+| (the same) | A `!` method on an immutable value rebinds the variable: `arr.push!(x)` is `arr = arr.push(x)`, `h.put!(k, v)`, `arr.sort!` |
+| (the same, in a loop) | Fill a builder: `Array.build { \|b\| b << x }`, `String.build`, `Hash.build` |
 | `x = nil` in a `String` variable | `nil` fits only a type written `T?` (`String?`). Narrow it before use: `if x`, `x \|\| default`, `return unless x`, `x&.size` |
 | `arr[i]`, `h[k]` give `nil` when missing | They raise. Use `arr[i]?` and `h[k]?` for `T?`, or `h.fetch(k, default)` |
 | `arr.first`, `last`, `max`, `min_by`, `find` used as an element | They return `T?`, because the array may be empty. Narrow first: `if (x = xs.last) ... end`, or `xs.last \|\| default` |
@@ -41,7 +43,8 @@ https://api.quarz.dev.
 | A class hierarchy as a sum type | `enum Shape` with `variant Circle(r: Float)` lines. `case s in Shape::Circle(r:) then ...` must cover every variant |
 | Reopening a class (`class String; def shout; end; end`) | Not allowed. Write `extension String ... end` inside a module, and `using` that module where it is needed |
 | Duck typing | A `module` with `abstract def` is an interface. `include` it, or add conformance from outside with `extension T; include M; end` |
-| `$global`, `@@class_var` | Constants, which must be immutable. Use an `Atom` for shared state that changes |
+| `$global`, `@@class_var` | Constants, whose values must be Shareable. Use an `Atom` in a constant for shared state that changes |
+| `def to_s`, `def message` replacing an inherited method | `override def to_s -> String`. Replacing a method that has a body without `override` is an error |
 | `Thread`, `Mutex`, `Queue` | `Task.scope` with `scope.spawn`, `Channel`, `Atom`. See `reference/concurrency.md` |
 | `send`, `define_method`, `method_missing`, `respond_to?`, `eval` | None. Test the type (`is_a?`, `case/in`), or use a module |
 | `rows.each { \|a, b\| }` over arrays of arrays | An error. Take one parameter and match it: `\|row\| row => [a, b]`. Pairs from a `Hash` or `zip` do spread |
@@ -52,7 +55,7 @@ https://api.quarz.dev.
 | Statements in a class body | A class body holds declarations only |
 
 **Quarz is not Crystal.** Its types look like Crystal's, but its syntax
-is Ruby's. These are parse errors that do not name the fix:
+is Ruby's. Their errors do not name the fix:
 
 - `[] of Int` → `xs: Array[Int] = []`.
 - `Hash(String, Int)` → `Hash[String, Int]`.
@@ -72,7 +75,7 @@ class Account
 
   def initialize(@owner: String, @balance: Int = 0); end
 
-  def deposit(amount: Int) -> Void
+  def deposit(amount: Int)
     raise ArgumentError, "amount must be positive" if amount <= 0
     @balance += amount
     @history = @history.push("deposit #{amount}")
@@ -110,8 +113,9 @@ end
 name = find([], "z") || "none"
 ```
 
-- An empty literal needs its type: `counts: Hash[String, Int] = {}`,
-  `xs: Array[Int] = []`.
+- An empty literal takes its type from its later uses in the method.
+  When nothing decides it (a task captures it, it is sent on a
+  channel), write it: `xs: Array[Int] = []`.
 - A top-level `def` is a function: it has no `self`, and it cannot see
   the script's local variables. Pass them as arguments.
 - A JSON `null` is a `JSON::Value` whose `null?` is true, not `nil`.
@@ -131,8 +135,8 @@ end
 
 - A task's block captures by value, and what it captures must be
   Shareable: numbers, strings, immutable collections, `data` types,
-  `Channel`, `Atom`. Builders and classes with `var` fields are not
-  Shareable.
+  `Channel`, `Atom`. Builders, and classes that do not
+  `include Shareable`, are not Shareable.
 - A task cannot assign an outer variable. Return a value, which
   `await` gives back, or send it on a `Channel[T]`, or update an `Atom`.
 - `reference/concurrency.md` has channels, `Atom` and the errors.

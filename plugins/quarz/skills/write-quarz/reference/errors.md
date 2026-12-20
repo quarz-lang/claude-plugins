@@ -29,6 +29,9 @@ often its consequences. For example, an unknown name makes a variable
   Int but its body has type Nil`**. Write the type with `?`: `x: String?`,
   `-> Int?`. A path that falls off the end of an `if` without `else`
   gives `nil`.
+- **``A#to_s` replaces `Object#to_s`, which has a body: write `override
+  def` ...``**. Write `override def to_s -> String`. The same holds for
+  an exception's `message` and any inherited method with a body.
 - **``String` is already defined; classes cannot be reopened (use
   `extension`)``**. Add methods from outside a class with an
   extension in a module, and `using` the module:
@@ -57,7 +60,7 @@ often its consequences. For example, an unknown name makes a variable
 ## Crystal syntax, which Quarz does not have
 
 Quarz's types look like Crystal's, but its syntax is Ruby's. These
-are parse errors that do not name the fix:
+give errors that do not name the fix:
 
 | Written | Error | Quarz |
 |---|---|---|
@@ -66,8 +69,8 @@ are parse errors that do not name the fix:
 | `getter x : Int`, `property x : Int` | `expected end of line, found `:`` | `@x: Int` and `attr_reader :x`, or `var @x: Int` and `attr_accessor :x` |
 | `rescue e : MyError` | `expected a type, found identifier `e`` | `rescue MyError => e` |
 | `sealed abstract class` | `expected end of line, found `class`` | An `enum` |
-| `x : Int` with a space | | `x: Int` |
-| `def f(x : Int) : Int` | | `def f(x: Int) -> Int` |
+| `x : Int = 1`, `@x : Int` (a space before the colon) | `expected end of line, found `:`` | `x: Int = 1`, `@x: Int` |
+| `def f(x: Int) : Int`, `def f : Int` | `expected an expression, found `:`` | `def f(x: Int) -> Int` |
 
 ## Concurrency
 

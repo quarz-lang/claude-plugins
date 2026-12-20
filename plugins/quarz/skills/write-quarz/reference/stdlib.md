@@ -65,6 +65,6 @@ runs its `test/`.
 ## Cogs (packages)
 
 A cog is a git repository with a `Cog.toml`, pinned in `Cog.lock`. Its
-module is visible without a `require`. `quarz cog --help` lists the
-commands. See `docs/10-cogs.md` at
+module is visible without a `require`. `quarz --help` lists the `quarz
+cog` commands. See `docs/10-cogs.md` at
 https://github.com/quarz-lang/quarz/tree/v0.1.0/docs.

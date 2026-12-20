@@ -27,6 +27,6 @@ in their own repository. To use it:
 
 ## Evaluation
 
-The pull request that added the plugin (for quarz-lang/claude-plugins#10)
+The pull request that added the plugin, quarz-lang/claude-plugins#11 (for #10),
 compares six small programs written with and without the skill: the
 checker errors and the fix rounds.

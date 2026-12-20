@@ -9,6 +9,7 @@ named `quarz-lang`.
 | [long-jobs](plugins/long-jobs) | Run or wait for long commands (cargo test, builds, CI) without losing their result; a hook refuses the recurring mistakes |
 | [cog](plugins/cog) | Create a new cog: the steps from an empty repository to its first real pull request, with the skeleton's files as templates |
 | [workflow](plugins/workflow) | Commits, pull requests and issues: the rules every repository shares as two skills (`pull-requests`, `issues`), and a hook that refuses `git add -A`, a pull request not opened as a draft, a session URL in a commit or description, and a heredoc the shell would run |
+| [quarz](plugins/quarz) | Write Quarz programs, in any repository: the Ruby (and Crystal) habits the checker refuses with their Quarz forms, frequent errors, concurrency and the standard library, for Quarz 0.1.0 (`/plugin install quarz@quarz-lang`) |
 
 A repository names the plugins it wants in its `.claude/settings.json`:
 

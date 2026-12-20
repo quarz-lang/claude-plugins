@@ -1,6 +1,6 @@
 {
   "name": "quarz-lang",
-  "description": "Claude Code plugins for working on the Quarz repositories",
+  "description": "Claude Code plugins for the Quarz repositories, and for writing Quarz programs",
   "owner": { "name": "Quarz" },
   "plugins": [
     {
@@ -17,6 +17,11 @@
       "name": "workflow",
       "source": "./plugins/workflow",
       "description": "Pull requests and issues in the Quarz repositories: the rules as two skills, and a hook that refuses the mistakes a rule in prose did not prevent"
+    },
+    {
+      "name": "quarz",
+      "source": "./plugins/quarz",
+      "description": "Write Quarz programs: the Ruby and Crystal habits the checker refuses with their Quarz forms, frequent errors, concurrency and the standard library (for Quarz 0.1.0)"
     }
   ]
 }

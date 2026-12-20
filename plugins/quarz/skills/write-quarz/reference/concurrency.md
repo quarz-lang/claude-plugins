@@ -42,8 +42,9 @@ The block captures **by value**, and every captured value must be
 - A block may not assign an outer local. Return the value instead, or
   send it on a channel, or update an `Atom`.
 - An empty literal a task's block captures needs its type written
-  (`xs: Array[Int] = []`), and so does a channel whose element type
-  nothing decides: `Channel[Int].new`, not `Channel.new`.
+  (`xs: Array[Int] = []`). A channel needs its element type where it
+  is made, as a later `send` does not decide it: `Channel[Int].new`,
+  not `Channel.new`.
 
 ## Channels
 

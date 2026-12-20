@@ -114,8 +114,8 @@ name = find([], "z") || "none"
 ```
 
 - An empty literal takes its type from its later uses in the method.
-  When nothing decides it (a task captures it, it is sent on a
-  channel), write it: `xs: Array[Int] = []`.
+  When nothing decides it, as when a task's block captures it, write
+  it: `xs: Array[Int] = []`.
 - A top-level `def` is a function: it has no `self`, and it cannot see
   the script's local variables. Pass them as arguments.
 - A JSON `null` is a `JSON::Value` whose `null?` is true, not `nil`.

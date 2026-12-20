@@ -41,8 +41,9 @@ The block captures **by value**, and every captured value must be
   all its fields are Shareable.
 - A block may not assign an outer local. Return the value instead, or
   send it on a channel, or update an `Atom`.
-- An empty literal captured or sent needs its type written:
-  `xs: Array[Int] = []`, `Channel[Int].new`, not `Channel.new`.
+- An empty literal a task's block captures needs its type written
+  (`xs: Array[Int] = []`), and so does a channel whose element type
+  nothing decides: `Channel[Int].new`, not `Channel.new`.
 
 ## Channels
 

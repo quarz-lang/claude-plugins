@@ -31,10 +31,10 @@ one per defect or change.
   (the highest priority); `performance`.
 - `design` when a language or API decision is needed; `needs-decision`
   while it waits for the maintainer (removed when the decision is
-  recorded); `after-0.1.0`.
+  recorded).
 - Areas, in quarz: `checker`, `lowering`, `vm`, `aot`, `meta`, `lean`,
   `stdlib`, `cli`. A cog uses the labels its repository has.
-- The milestone `0.1.0` is assigned by the maintainer.
+- A milestone is assigned by the maintainer.
 
 ## Decisions and closing
 

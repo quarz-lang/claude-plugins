@@ -16,7 +16,8 @@ commands that run another (`timeout`, `taskset`, ...), in a variable the
 call assigns or a `for` goes over, and in the shell script a command
 runs. Refusing a call that is right is worse than missing one: what the
 text does not show (a variable of the environment, a substitution's
-output, the target of a `cd` that is not there) lets the call through.
+output, the target of a `cd` that is not there, a branch of a `case` or
+of an `if` on a value) lets the call through.
 """
 import fnmatch
 import itertools
@@ -45,10 +46,20 @@ RUNNERS = {"env": ("uC", 0), "command": ("", 0), "exec": ("a", 0), "nohup": ("",
 NUMBER = re.compile(r"(?:0x)?\d[\w.,:-]*")
 ASSIGN = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.S)
 VAR = re.compile(r"\$(\w+)")
-FUNCTION = re.compile(r"(?m)(?:^|[;&|{]|\bfunction\b)[ \t]*([\w-]+)[ \t]*\(\)")
+LONG_OPTION = {"--signal", "--kill-after", "--adjustment", "--class", "--cpu-list", "--max-args",
+               "--max-procs", "--timeout", "--unset", "--chdir", "--user", "--output",
+               "--format", "--property", "--event"}
+FUNCTION = re.compile(r"(?m)(?:^|[;&|{])[ \t]*(?:([\w-]+)[ \t]*\(\)|function[ \t]+([\w-]+))")
+ARRAY = re.compile(r"""(?m)(^|[\s;])(\w+\+?)=\((?:[^()'"]|'[^']*'|"[^"]*"|\([^()]*\))*\)""")
+TOPLEVEL = re.compile(r"\$\(git rev-parse --show-toplevel(?: 2>[ ]?/dev/null)?\)")
+# Commands that give a variable a value the text does not show.
+READS = {"read", "mapfile", "readarray", "getopts", "printf", "unset"}
 # Commands that name a script without changing or running it.
-LOOKING = {"chmod", "cat", "ls", "echo", "test", "[", "grep", "rg", "shellcheck", "wc",
-           "head", "tail", "less", "file", "stat"}
+LOOKING = {"chmod", "cat", "ls", "echo", "test", "[", "[[", "cd", "grep", "rg", "shellcheck", "wc",
+           "head", "tail", "less", "file", "stat", "diff"} | SHELLS
+# git's subcommands that leave the files of the checkout as they are.
+GIT_KEEPS = {"add", "commit", "diff", "log", "show", "status", "blame", "fetch", "push",
+             "rev-parse", "branch", "worktree", "ls-files", "remote", "tag"}
 # The script that is the way to run these tests, whatever it holds.
 ALLOWED_SCRIPT = "/tools/local-checks.sh"
 WHOLE = ("build", "std")
@@ -101,7 +112,11 @@ def expand(words: list, env: dict) -> list:
     found = []
     for values in itertools.islice(itertools.product(*(env[n] for n in names)), 64):
         now, out = dict(zip(names, values)), []
+        longest = max(map(len, values), default=0)
         for w in words:
+            if w.count("$") * longest > 64 * MAX_VALUE:
+                out.append(UNKNOWN)
+                continue
             new = VAR.sub(lambda m: now.get(m.group(1), m.group(0)), w)
             # (A variable alone is taken as unquoted: its value is split.)
             out += new.split() if new != w and VAR.fullmatch(w) else [new]
@@ -152,7 +167,7 @@ def what_runs(words: list, cwd: str, functions: set) -> tuple:
                 k += 1
                 break
             if w.startswith("-") and len(w) > 1:
-                k += 2 if len(w) == 2 and w[1] in short else 1
+                k += 2 if w in LONG_OPTION or (len(w) == 2 and w[1] in short) else 1
             elif own:
                 own -= 1
                 k += 1
@@ -169,7 +184,7 @@ def what_runs(words: list, cwd: str, functions: set) -> tuple:
             # (`-c`: its script was read as commands. `-n` runs nothing.)
             if re.fullmatch(r"-\w*[cn]\w*", rest[k]):
                 return "", []
-            k += 2 if rest[k] in ("-o", "+o", "-O", "+O") else 1
+            k += 2 if re.fullmatch(r"[-+]\w*[oO]", rest[k]) else 1
         path = shell_script(rest[k], cwd, True) if k < len(rest) else ""
         return ("script", [path] + rest[k + 1:]) if path else ("", [])
     path = shell_script(first, cwd, False) if "/" in first else ""
@@ -243,17 +258,21 @@ def refused(args: list, cwd: str) -> tuple:
     if not checkout:
         return no
 
+    # (A crate of its own inside the checkout is not quarz.)
+    crate = above(cwd, "Cargo.toml")
+    member = os.path.dirname(crate) == os.path.join(checkout, "crates")
+    if crate.startswith(checkout + os.sep) and not member:
+        return no
+
     call = "cargo nextest run" if nextest else "cargo test"
     packages, tests = given.get("--package", []), given.get("--test", [])
     if flags & {"--workspace", "--all"}:
         packages = []
         if any(fnmatch.fnmatchcase("quarz-cli", p) for p in given.get("--exclude", [])):
             return no
-    elif not packages:
+    elif not packages and member:
         # (In a crate's directory, that crate.)
-        crate = above(cwd, "Cargo.toml")
-        if os.path.dirname(crate) == os.path.join(checkout, "crates"):
-            packages = [os.path.basename(crate)]
+        packages = [os.path.basename(crate)]
     # (`quarz-cli@0.1.0`, `path+file:...#quarz-cli`, `quarz-*`.)
     if packages and not any(
             fnmatch.fnmatchcase("quarz-cli", re.split(r"[@:]", p.split("#")[-1])[0]) for p in packages):
@@ -275,6 +294,8 @@ def refused(args: list, cwd: str) -> tuple:
 
 def moved(cwd: str, to: str) -> str:
     """The directory `cd to` leads to from `cwd`; None when not known."""
+    if to == "$_toplevel":
+        return checkout_of(cwd) or None if cwd else None
     to = os.path.expanduser(re.sub(r"^\$HOME(?=/|$)", "~", to))
     if not known(to) or (cwd is None and not os.path.isabs(to)):
         return None
@@ -304,42 +325,99 @@ class Finder:
         # call is told apart as `x__`.)
         text = re.sub(r"(?<!\\)\$\{(\w+)\}", r"$\1", cmd)
         text = re.sub(r"\$x(?!\w)", "$x__", text)
+        text = TOPLEVEL.sub("$_toplevel", text)
         # An array's words are not commands; its value is not followed.
-        text = re.sub(r"(?m)(^|[\s;])(\w+\+?)=\([^()]*\)", r"\1\2=$_", text)
-        functions = set(FUNCTION.findall(text))
-        args, env, before, touched = list(args), {}, cwd, set()
+        text = ARRAY.sub(r"\1\2=$_", text)
+        commands = self.commands_of(text)
+        functions = {a or b for a, b in FUNCTION.findall(text)}
+        args, env, before, touched = list(args), {}, cwd, []
         # (In a function `$1` is the function's.)
         params = not functions
+        # Whether a function of the call runs its arguments.
+        if not any("$@" in c and (c[0] == "$@" or os.path.basename(c[0]) in RUNNERS)
+                   for c in ([w for w in c if w not in BEFORE and not ASSIGN.fullmatch(w)] for c in commands)):
+            functions = set()
+        # The `if`, `case` and loops around: for an `if`, whether its
+        # condition holds a value (what its branches run is then not known).
+        around = []
 
         def key(name: str) -> str:
             return "x__" if name == "x" else name
 
-        for raw in self.commands_of(text):
+        def forget_params() -> None:
+            nonlocal params
+            params = False
+            for n in [n for n in env if n.isdigit()]:
+                del env[n]
+
+        for raw in commands:
             if time.monotonic() > self.until:
                 return "", ""
+            condition = runs = False
             while raw and raw[0] in BEFORE:
-                raw = raw[1:]
+                word, raw = raw[0], raw[1:]
+                if word == "if":
+                    around.append(["if", False])
+                elif word in ("while", "until"):
+                    around.append(["loop", False])
+                elif word in ("fi", "done") and around:
+                    around.pop()
+                condition = word in ("if", "elif", "while", "until")
+                runs = condition and word != "elif"
+            if condition and around and any(not known(w) for w in raw):
+                around[-1][1] = True
+            if raw[:1] == ["case"]:
+                around.append(["case", True])
+                continue
+            if raw[:1] == ["esac"]:
+                if around:
+                    around.pop()
+                continue
+            branch = any(kind != "loop" for kind, _ in around)
+            # (An `if`'s condition itself runs, an `elif`'s perhaps.)
+            unsure = any(value for kind, value in (around[:-1] if runs else around) if kind != "loop")
             if params:
                 env.update((str(n), [a]) for n, a in enumerate(args, 1))
             if raw[:1] == ["shift"] or raw[:2] == ["set", "--"]:
+                if around or not params:
+                    forget_params()
+                    continue
                 for n in range(1, len(args) + 1):
                     env.pop(str(n), None)
                 step = int(raw[1]) if raw[1:2] and raw[1].isdigit() else 1
                 args = args[step:] if raw[0] == "shift" else expand(raw[2:], env)[0]
                 continue
-            if raw[:1] == ["for"] and raw[2:3] == ["in"]:
-                env[key(raw[1])] = [v for ws in expand(raw[3:], env) for v in ws] or [""]
+            if raw[:1] == ["for"]:
+                around.append(["loop", False])
+                values = [v for ws in expand(raw[3:], env) for v in ws] or [""]
+                if raw[2:3] == ["in"] and len(values) <= 64 and all(len(v) <= MAX_VALUE for v in values):
+                    env[key(raw[1])] = values
+                elif len(raw) > 1:
+                    env.pop(key(raw[1]), None)
+                continue
+            if raw[:1] and raw[0] in READS:
+                for w in raw[1:]:
+                    env.pop(key(w), None)
                 continue
             # Assignments: a command of its own, or `export X=...`.
-            given = raw[1:] if raw[:1] and raw[0] in DECLARE else raw
-            if given and all(ASSIGN.fullmatch(w) for w in given):
+            declares = bool(raw) and raw[0] in DECLARE
+            given = [w for w in raw[1:] if w[:1] not in ("-", "+")] if declares else raw
+            if given and (declares or all(ASSIGN.fullmatch(w) for w in given)):
                 for w in given:
-                    name, plus, value = ASSIGN.fullmatch(w).groups()
+                    m = ASSIGN.fullmatch(w)
+                    if not m:
+                        # (`export A` keeps its value, `local A` has none.)
+                        if raw[0] != "export":
+                            env.pop(key(w), None)
+                        continue
+                    name, plus, value = m.groups()
                     name = key(name)
                     values = [" ".join(ws) for ws in expand([value], env)]
                     if plus:
                         values = [a + b for a in env.get(name, [UNKNOWN]) for b in values]
-                    if len(values) <= 64 and all(known(v) and len(v) <= MAX_VALUE for v in values):
+                    # (Under a condition it may keep its old value.)
+                    if (not branch and not (plus and around) and len(values) <= 64
+                            and all(known(v) and len(v) <= MAX_VALUE for v in values)):
                         env[name] = values
                     else:
                         env.pop(name, None)
@@ -349,39 +427,47 @@ class Finder:
             for words in expand(raw, env):
                 if words[:1] in (["cd"], ["pushd"], ["popd"]):
                     back = words[0] == "popd" or words[1:] == ["-"]
-                    cwd, before = before if back else moved(cwd, words[-1] if words[1:] else "~"), cwd
+                    to = before if back else moved(cwd, words[-1] if words[1:] else "~")
+                    # (Under a condition, either directory.)
+                    cwd, before = (None if branch and to != cwd else to), cwd
                     continue
                 kind, rest = what_runs(words, cwd, functions)
-                if kind == "cargo":
+                if kind == "cargo" and not unsure:
                     reason, checkout = refused(rest, cwd)
                     if reason:
                         return reason, checkout
-                elif kind == "script":
+                elif kind == "script" and not unsure:
                     reason, checkout = self.script(cmd, rest, cwd, touched, depth)
                     if reason:
                         return reason, checkout
-                elif words and os.path.basename(words[0]) not in LOOKING:
-                    touched.update(os.path.basename(w) for w in words)
+                elif words and not kind:
+                    name = os.path.basename(words[0])
+                    if name == "git" and not GIT_KEEPS.intersection(words):
+                        # (Another commit's files, for all that is known.)
+                        touched.append("*")
+                    elif name not in LOOKING and name != "git" and (
+                            name != "sed" or any(w.startswith(("-i", "--in-place")) for w in words)):
+                        touched += words
         return "", ""
 
-    def script(self, cmd: str, words: list, cwd: str, touched: set, depth: int) -> tuple:
+    def script(self, cmd: str, words: list, cwd: str, touched: list, depth: int) -> tuple:
         """The first refused call of the script `words[0]`, run with the
         arguments that follow."""
         path, args = words[0], words[1:]
         real, name = os.path.realpath(path), os.path.basename(path)
         # (One the call itself changes is not yet what will run.)
-        written = re.search(r">\|?\s*['\"]?[^\s;&|<>'\"]*" + re.escape(name) + r"\b", cmd)
-        if (depth >= MAX_DEPTH or real.endswith(ALLOWED_SCRIPT) or name in touched or written
-                or (real, cwd, *args) in self.seen or os.path.getsize(path) > MAX_BYTES):
+        written = re.search(r">\|?\s*['\"]?[^\s;&|<>'\"]*" + re.escape(name) + r"(?=[\s;&|'\")]|$)", cmd)
+        if (depth >= MAX_DEPTH or real.endswith(ALLOWED_SCRIPT) or written
+                or any(w == "*" or name in w for w in touched) or (real, cwd, *args) in self.seen or os.path.getsize(path) > MAX_BYTES):
             return "", ""
         self.seen.add((real, cwd, *args))
         with open(path, "rb") as f:
             text = f.read(MAX_BYTES).decode("utf-8", "replace")
-        # (What runs depends on an argument: not followed.)
-        if re.search(r"\bcase\s+[\"']?\$\{?[1-9@*]", text):
-            return "", ""
         text = re.sub(r"\$\(dirname (?:--\s+)?[\"']?(?:\$0|\$\{?BASH_SOURCE(?:\[0\]\})?)[\"']?\)",
                       lambda m: os.path.dirname(os.path.abspath(path)), text)
+        # (`ROOT=$(cd "$(dirname "$0")/.." && pwd)`.)
+        text = re.sub(r"\$\(cd (?:--\s+)?[\"']?(/[^\s\"'$()]*)[\"']?\s*(?:>\s*/dev/null\s*)?&&\s*pwd(?: -P)?\)",
+                      lambda m: os.path.normpath(m.group(1)), text)
         reason, checkout = self.find(text, cwd, args, depth + 1)
         if reason and " (in " not in reason:
             reason += f" (in {name})"

@@ -462,6 +462,48 @@ CASES = [
     ('B=`x` cargo test', "deny", QUARZ),
     ('cargo test --target-dir $(pwd)/t --test std', "deny", QUARZ),
     ('cargo test -j $(nproc) --test std', "deny", QUARZ),
+    # --- Found by its second review. ---
+    # Branches on a value.
+    ('bash g.sh lint', "pass", quarz(g='m=${1:-lint}\ncase "$m" in\n  lint) cargo clippy ;;\n  test) cargo test ;;\nesac\n')),
+    ('bash g.sh lint', "pass", quarz(g='for a in "$@"; do case $a in test) cargo test;; esac; done\n')),
+    ('bash g.sh', "pass", quarz(g='if [ "$1" = full ]; then cargo test; else cargo test -p quarz-types; fi\n')),
+    ('bash g.sh', "deny", quarz(g='case $1 in a) :;; esac\ncargo test\n')),
+    ('bash g.sh', "deny", quarz(g='if [ -n "$1" ]; then :; fi\ncargo test\n')),
+    ('if [ -f x ]; then cargo test; fi', "deny", QUARZ),
+    ('if ! cargo test; then echo "$x"; fi', "deny", QUARZ),
+    ('if [ -n "$A" ]; then :; elif cargo test; then :; fi', "pass", QUARZ),
+    ('while [ -n "$A" ]; do cargo test; done', "deny", QUARZ),
+    # Values that may have changed.
+    ('bash g.sh one', "pass", quarz(g='if [ "$1" = -q ]; then shift; fi\ncargo test --test build "$@"\n')),
+    ('A="-p quarz-types"; if [ -n "$F" ]; then A=; fi; cargo test $A', "pass", QUARZ),
+    ('A=; read -r A < list; cargo test $A', "pass", QUARZ),
+    ('A=; local -r A="-p quarz-types"; cargo test $A', "pass", QUARZ),
+    ('export A="--test std"; export A; cargo test $A', "deny", QUARZ),
+    # A crate of its own inside the checkout.
+    ('cd other && cargo test', "pass", QUARZ),
+    ('cargo test --manifest-path other/Cargo.toml', "pass", QUARZ),
+    # Functions and arrays.
+    ('bash g.sh', "pass", quarz(g='function t {\n  cargo test "$@"\n}\nt -p quarz-types\n')),
+    ('say() { echo "$@"; }; say cargo test', "pass", QUARZ),
+    ('a=(\n  # all (of them)\n  cargo test\n)', "pass", QUARZ),
+    # Which text a script has.
+    ('git checkout other && bash g.sh', "pass", quarz(g='cargo test\n')),
+    ('git -C . status && bash g.sh', "deny", quarz(g='cargo test\n')),
+    ("python3 -c \"open('g.sh','w')\"; bash g.sh", "pass", quarz(g='cargo test\n')),
+    ('bash -n g.sh && bash g.sh', "deny", quarz(g='cargo test\n')),
+    ('git add g.sh && bash g.sh', "deny", quarz(g='cargo test\n')),
+    ('sed -n 1,5p g.sh; bash g.sh', "deny", quarz(g='cargo test\n')),
+    ('[[ -x g.sh ]] && bash g.sh', "deny", quarz(g='cargo test\n')),
+    ('bash g.sh > g.sh.log 2>&1', "deny", quarz(g='cargo test\n')),
+    ('echo x > g.sh; bash g.sh', "pass", quarz(g='cargo test\n')),
+    ('bash -euo pipefail g.sh', "deny", quarz(g='cargo test\n')),
+    # Directories, options.
+    ('bash tools/g.sh', "deny", dict(QUARZ, **{"tools/g.sh": 'ROOT=$(cd "$(dirname "$0")/.." && pwd)\ncd "$ROOT"\ncargo test\n'})),
+    ('cd other && bash ../tools/g.sh', "pass", dict(QUARZ, **{"tools/g.sh": 'ROOT=$(cd "$(dirname "$0")/.." && pwd)\ncargo test\n'})),
+    ('cd crates/quarz-types && cd "$(git rev-parse --show-toplevel)" && cargo test', "deny", QUARZ),
+    ('timeout --signal KILL 60 cargo test', "deny", QUARZ),
+    # Values do not grow without a bound.
+    ('a=xxxxxxxx; ' + 'for a in "$a$a"; do :; done; ' * 40 + 'cargo test', "deny", QUARZ),
     # Not a command at all.
     ('ls', "pass"),
     ('', "pass"),

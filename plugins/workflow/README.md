@@ -19,7 +19,13 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
     or a command substitution, the whole call is searched as well;
   - `gh pr create` without `--draft`;
   - a heredoc with an unquoted delimiter whose body holds a backquote
-    or `$(`, in a call that runs `gh` or `git commit`.
+    or `$(`, in a call that runs `gh` or `git commit`;
+  - in a checkout of quarz, the tests its CI runs
+    (`hooks/cargotests.py`): `cargo test` or `cargo nextest run` with no
+    `-p` and no `--test`, `-p quarz-cli` with no `--test`, and `--test
+    build` or `--test std` with no test's name. A call that runs no
+    integration test (`--lib`, `--bin quarz`, `--doc`, `--no-run`) and
+    `tools/local-checks.sh` pass.
 
   It tells the code that runs from quoted text, comments and heredoc
   bodies with the long-jobs guard's scanner (`hooks/shellscan.py`),
@@ -31,7 +37,23 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
   another command's argument (`find . -name gh`) is not one. It lets
   through whatever it cannot read: it is a guard against slips, not
   against someone working around it (`gh api`, `eval`, `ssh`, an alias,
-  a script file are not looked into).
+  a script file are not looked into, but for the last rule).
+
+  For the last rule it reads more: a variable the call assigns or a
+  `for` goes over, a helper function of the call, and the shell script a
+  command runs (`bash FILE`, `./FILE`, `source FILE`), with its
+  arguments. What the text does not show passes. Not seen, among others:
+  a script the same call writes or changes, one fed on standard input or
+  in another language; a value from the environment, a substitution, an
+  array or a function's arguments; what a branch of an `if` or a `case`
+  runs or assigns, and the same after `[ ... ] &&` (a `cargo test` in an
+  `if`'s own condition is seen), nor what follows an `exit 0` or an
+  `exec` in one; the directory after a `cd` to such a value; `make`,
+  `eval`, `cargo watch -x test`, an alias; a test binary run by its path
+  (`target/debug/deps/std-...`); a name that matches many tests; and
+  what is beyond 200 kB of text (the command and its scripts) or 3
+  seconds. A `cd` in a subshell `(...)` counts for what follows it too,
+  so that a call after it can be read in the wrong directory.
 
 - A `PreToolUse` hook on Write, Edit and MultiEdit
   (`hooks/quarz-style-guard.py`) that refuses what a call would add to a

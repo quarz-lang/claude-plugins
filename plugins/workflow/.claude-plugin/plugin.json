@@ -1,7 +1,7 @@
 {
   "name": "workflow",
   "description": "Pull requests and issues in the Quarz repositories: the rules as two skills, and hooks that refuse the mistakes a rule in prose did not prevent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "Quarz"
   }

@@ -428,6 +428,7 @@ def check(data: dict) -> None:
         # would part `B=$(x)` and `$(pwd)/t` into words.)
         scanner = Recording(text)
         code = scanner.code().replace(" " + SUB, SUB).replace(SUB_END + " ", SUB_END)
+        code = re.sub(r"&&|\|\|", f" ; {cargotests.LINK} ", code)
         return commands(code, scanner.quoted)
 
     reason, checkout = cargotests.Finder(commands_of).find(cmd, cwd)

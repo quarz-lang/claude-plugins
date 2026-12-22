@@ -16,8 +16,8 @@ commands that run another (`timeout`, `taskset`, ...), in a variable the
 call assigns or a `for` goes over, and in the shell script a command
 runs. Refusing a call that is right is worse than missing one: what the
 text does not show (a variable of the environment, a substitution's
-output, the target of a `cd` that is not there, a branch of a `case` or
-of an `if` on a value) lets the call through.
+output, the target of a `cd` that is not there, a branch of an
+`if` or a `case`, what follows `[ ... ] &&`) lets the call through.
 """
 import fnmatch
 import itertools
@@ -26,6 +26,11 @@ import re
 import time
 
 UNKNOWN = "\x01"
+# The word `commands_of` puts first in a command that follows `&&`, `||`.
+LINK = "\x06"
+# Commands whose answer chooses what the rest of an `&&`/`||` list does.
+# (`0`: an arithmetic command, as the scanner writes it.)
+TESTS = {"[", "[[", "test", "grep", "0"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 # Reserved words and the like before a command's name.
 BEFORE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}",
@@ -111,10 +116,11 @@ def expand(words: list, env: dict) -> list:
         names += [n for n in VAR.findall(w) if n in env and n not in names]
     found = []
     for values in itertools.islice(itertools.product(*(env[n] for n in names)), 64):
-        now, out = dict(zip(names, values)), []
+        now, out, size = dict(zip(names, values)), [], 0
         longest = max(map(len, values), default=0)
         for w in words:
-            if w.count("$") * longest > 64 * MAX_VALUE:
+            size += w.count("$") * longest
+            if size > 16 * MAX_VALUE:
                 out.append(UNKNOWN)
                 continue
             new = VAR.sub(lambda m: now.get(m.group(1), m.group(0)), w)
@@ -337,9 +343,12 @@ class Finder:
         if not any("$@" in c and (c[0] == "$@" or os.path.basename(c[0]) in RUNNERS)
                    for c in ([w for w in c if w not in BEFORE and not ASSIGN.fullmatch(w)] for c in commands)):
             functions = set()
-        # The `if`, `case` and loops around: for an `if`, whether its
-        # condition holds a value (what its branches run is then not known).
+        # The `if`, `case` and loops around: the kind, whether an `if` is
+        # still in its condition, and whether cargo tests ran in it.
         around = []
+        # Whether a test chose this `&&`/`||` list's rest; whether what is
+        # left may not run (`if ...; then cargo test ...; exit; fi`).
+        chosen = left = False
 
         def key(name: str) -> str:
             return "x__" if name == "x" else name
@@ -353,33 +362,36 @@ class Finder:
         for raw in commands:
             if time.monotonic() > self.until:
                 return "", ""
-            condition = runs = False
+            linked = raw[:1] == [LINK]
+            raw = raw[1:] if linked else raw
+            chosen = chosen and linked
             while raw and raw[0] in BEFORE:
                 word, raw = raw[0], raw[1:]
                 if word == "if":
-                    around.append(["if", False])
+                    around.append(["if", True, False])
                 elif word in ("while", "until"):
-                    around.append(["loop", False])
+                    around.append(["loop", False, False])
+                elif word in ("then", "elif", "else") and around:
+                    # (An `elif`'s condition runs perhaps, like a branch.)
+                    around[-1][1] = False
                 elif word in ("fi", "done") and around:
                     around.pop()
-                condition = word in ("if", "elif", "while", "until")
-                runs = condition and word != "elif"
-            if condition and around and any(not known(w) for w in raw):
-                around[-1][1] = True
             if raw[:1] == ["case"]:
-                around.append(["case", True])
+                around.append(["case", False, False])
                 continue
             if raw[:1] == ["esac"]:
                 if around:
                     around.pop()
                 continue
-            branch = any(kind != "loop" for kind, _ in around)
-            # (An `if`'s condition itself runs, an `elif`'s perhaps.)
-            unsure = any(value for kind, value in (around[:-1] if runs else around) if kind != "loop")
+            branch = chosen or left or any(kind != "loop" and not cond for kind, cond, _ in around)
+            if raw and (raw[0] in TESTS or (len(raw) == 1 and VAR.fullmatch(raw[0]))):
+                chosen = True
+            if raw[:1] in (["exit"], ["return"]) and any(k != "loop" and ran for k, _, ran in around):
+                left = True
             if params:
                 env.update((str(n), [a]) for n, a in enumerate(args, 1))
             if raw[:1] == ["shift"] or raw[:2] == ["set", "--"]:
-                if around or not params:
+                if around or branch or not params:
                     forget_params()
                     continue
                 for n in range(1, len(args) + 1):
@@ -387,10 +399,10 @@ class Finder:
                 step = int(raw[1]) if raw[1:2] and raw[1].isdigit() else 1
                 args = args[step:] if raw[0] == "shift" else expand(raw[2:], env)[0]
                 continue
-            if raw[:1] == ["for"]:
-                around.append(["loop", False])
+            if raw[:1] in (["for"], ["select"]):
+                around.append(["loop", False, False])
                 values = [v for ws in expand(raw[3:], env) for v in ws] or [""]
-                if raw[2:3] == ["in"] and len(values) <= 64 and all(len(v) <= MAX_VALUE for v in values):
+                if raw[0] == "for" and raw[2:3] == ["in"] and len(values) <= 64 and all(len(v) <= MAX_VALUE for v in values):
                     env[key(raw[1])] = values
                 elif len(raw) > 1:
                     env.pop(key(raw[1]), None)
@@ -432,11 +444,13 @@ class Finder:
                     cwd, before = (None if branch and to != cwd else to), cwd
                     continue
                 kind, rest = what_runs(words, cwd, functions)
-                if kind == "cargo" and not unsure:
+                if kind == "cargo" and around and {"test", "t", "nextest"}.intersection(rest):
+                    around[-1][2] = True
+                if kind == "cargo" and not branch:
                     reason, checkout = refused(rest, cwd)
                     if reason:
                         return reason, checkout
-                elif kind == "script" and not unsure:
+                elif kind == "script" and not branch:
                     reason, checkout = self.script(cmd, rest, cwd, touched, depth)
                     if reason:
                         return reason, checkout

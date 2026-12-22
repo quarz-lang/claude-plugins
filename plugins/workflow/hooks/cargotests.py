@@ -5,36 +5,56 @@ In a checkout of quarz (a directory with `crates/quarz-cli/Cargo.toml`),
 three forms of `cargo test` and `cargo nextest run` are found:
 1. no package and no test binary named: the full suite;
 2. the package `quarz-cli` with no test binary named: all of its
-   binaries (its unit tests alone, `--bin quarz`, are not this);
+   binaries;
 3. `--test build` or `--test std` with no test's name: every fixture and
    every std test, compiled.
+A call that runs no integration test (`--lib`, `--bin quarz`, `--doc`,
+`--no-run`) is none of them.
 
 The command is followed as far as its text shows what runs: behind the
 commands that run another (`timeout`, `taskset`, ...), in a variable the
 call assigns or a `for` goes over, and in the shell script a command
-runs. What cannot be known (a variable from the environment, a
-substitution's output) counts as something else than these forms.
+runs. Refusing a call that is right is worse than missing one: what the
+text does not show (a variable of the environment, a substitution's
+output, the target of a `cd` that is not there) lets the call through.
 """
 import fnmatch
 import itertools
 import os
 import re
+import time
 
 UNKNOWN = "\x01"
-SHELLS = {"bash", "sh", "zsh", "dash", "source", "."}
+SHELLS = {"bash", "sh", "zsh", "dash"}
 # Reserved words and the like before a command's name.
 BEFORE = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}",
           "fi", "done", "coproc"}
 DECLARE = {"export", "local", "readonly", "declare", "typeset"}
-# Commands that run the command given after their own arguments.
-RUNNERS = {"env", "command", "exec", "nohup", "sudo", "doas", "xargs", "nice", "ionice",
-           "timeout", "taskset", "flock", "stdbuf", "setsid", "chrt", "numactl", "watch",
-           "time", "perf", "strace", "valgrind", "rustup", "unbuffer", "systemd-run"}
-ASSIGN = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
+# Commands that run the command given after their own arguments: the
+# short options that take their value from the next word, and how many
+# words that are not options come before the command (a number, a
+# duration or a CPU list is passed over without being counted).
+RUNNERS = {"env": ("uC", 0), "command": ("", 0), "exec": ("a", 0), "nohup": ("", 0),
+           "sudo": ("ugCpD", 0), "doas": ("uC", 0), "xargs": ("nPILsadE", 0),
+           "nice": ("n", 0), "ionice": ("cn", 0), "timeout": ("ks", 0),
+           "taskset": ("", 0), "flock": ("wE", 1), "stdbuf": ("ioe", 0),
+           "setsid": ("", 0), "setarch": ("", 0), "chrt": ("TPD", 0),
+           "numactl": ("NmCpi", 0), "watch": ("n", 0), "time": ("fo", 0),
+           "perf": ("eoxrCpF", 1), "strace": ("eoPpsu", 0), "valgrind": ("", 0),
+           "rustup": ("", 2), "unbuffer": ("", 0), "systemd-run": ("pu", 0)}
+NUMBER = re.compile(r"(?:0x)?\d[\w.,:-]*")
+ASSIGN = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.S)
 VAR = re.compile(r"\$(\w+)")
+FUNCTION = re.compile(r"(?m)(?:^|[;&|{]|\bfunction\b)[ \t]*([\w-]+)[ \t]*\(\)")
+# Commands that name a script without changing or running it.
+LOOKING = {"chmod", "cat", "ls", "echo", "test", "[", "grep", "rg", "shellcheck", "wc",
+           "head", "tail", "less", "file", "stat"}
 # The script that is the way to run these tests, whatever it holds.
-ALLOWED_SCRIPT = "tools/local-checks.sh"
+ALLOWED_SCRIPT = "/tools/local-checks.sh"
 WHOLE = ("build", "std")
+# What is read of one call: the scripts' bytes in all, the seconds, the
+# scripts in scripts, and a variable's length.
+MAX_BYTES, MAX_SECONDS, MAX_DEPTH, MAX_VALUE = 200_000, 3.0, 4, 4096
 
 GLOBAL_VALUE = {"-C", "-Z", "--config", "--color"}
 SHORT_VALUE = "pjFZCEP"
@@ -52,16 +72,24 @@ HARNESS_VALUE = {"--skip", "--test-threads", "--format", "--color", "--logfile",
                  "--shuffle-seed", "-Z"}
 
 
-def checkout_of(path: str) -> str:
-    """The checkout of quarz `path` is in, or ''."""
+def known(word: str) -> bool:
+    return not any(c in word for c in (UNKNOWN, "$", "\0"))
+
+
+def above(path: str, name: str) -> str:
+    """The nearest directory at or above `path` that has `name`, or ''."""
     path = os.path.realpath(path)
-    while True:
-        if os.path.isfile(os.path.join(path, "crates/quarz-cli/Cargo.toml")):
-            return path
+    while not os.path.isfile(os.path.join(path, name)):
         up = os.path.dirname(path)
         if up == path:
             return ""
         path = up
+    return path
+
+
+def checkout_of(path: str) -> str:
+    """The checkout of quarz `path` is in, or ''."""
+    return above(path, "crates/quarz-cli/Cargo.toml")
 
 
 def expand(words: list, env: dict) -> list:
@@ -84,9 +112,9 @@ def expand(words: list, env: dict) -> list:
 def shell_script(path: str, cwd: str, named: bool) -> str:
     """The path of the shell script a word names, or ''. (`named`: given
     to a shell; else its first line must name one.)"""
-    if UNKNOWN in path or "$" in path or "\0" in path:
+    if not known(path) or (cwd is None and not os.path.isabs(os.path.expanduser(path))):
         return ""
-    path = os.path.join(cwd, os.path.expanduser(path))
+    path = os.path.join(cwd or "/", os.path.expanduser(path))
     if not os.path.isfile(path):
         return ""
     if not named:
@@ -96,7 +124,7 @@ def shell_script(path: str, cwd: str, named: bool) -> str:
     return path
 
 
-def what_runs(words: list, cwd: str) -> tuple:
+def what_runs(words: list, cwd: str, functions: set) -> tuple:
     """What a command runs: ("cargo", its arguments), ("script", [path,
     arguments...]) or ("", [])."""
     k = 0
@@ -104,70 +132,98 @@ def what_runs(words: list, cwd: str) -> tuple:
         k += 1
     if k >= len(words):
         return "", []
-    name = os.path.basename(words[k])
-    # (`command -v cargo` runs nothing. A variable of unknown value may
-    # hold a runner: `$PIN cargo test`.)
-    if name in RUNNERS or words[k].startswith("$"):
-        if words[k + 1:k + 2] in (["-v"], ["-V"]):
+    first, rest = words[k], words[k + 1:]
+    name = os.path.basename(first)
+    if name == "cargo":
+        return "cargo", rest
+    # (A helper of the script: `run cargo test`, `step NAME cargo test`.)
+    if first in functions:
+        return ("cargo", rest[rest.index("cargo") + 1:]) if "cargo" in rest else ("", [])
+    if name in RUNNERS or VAR.fullmatch(first):
+        # (`command -v cargo` runs nothing. A variable whose value is not
+        # known may hold a runner: `$PIN cargo test`.)
+        if rest[:1] in (["-v"], ["-V"]) and name == "command":
             return "", []
-        rest = range(k + 1, len(words))
-    else:
-        rest = [k]
-    for j in rest:
-        w = words[j]
-        name = os.path.basename(w)
-        if name == "cargo":
-            return "cargo", words[j + 1:]
-        if name in SHELLS:
-            i = j + 1
-            while i < len(words) and words[i][:1] in ("-", "+"):
-                if re.fullmatch(r"-\w*c\w*", words[i]):
-                    # (`-c`: its script was read as commands.)
-                    return "", []
-                i += 2 if words[i] in ("-o", "+o", "-O", "+O") else 1
-            path = shell_script(words[i], cwd, True) if i < len(words) else ""
-            return ("script", [path] + words[i + 1:]) if path else ("", [])
-        path = shell_script(w, cwd, False) if "/" in w else ""
-        if path:
-            return "script", [path] + words[j + 1:]
-    return "", []
+        short, own = RUNNERS.get(name, ("", 0))
+        k = 0
+        while k < len(rest):
+            w = rest[k]
+            if w == "--":
+                k += 1
+                break
+            if w.startswith("-") and len(w) > 1:
+                k += 2 if len(w) == 2 and w[1] in short else 1
+            elif own:
+                own -= 1
+                k += 1
+            elif NUMBER.fullmatch(w) or ASSIGN.fullmatch(w) or VAR.fullmatch(w):
+                k += 1
+            else:
+                break
+        kind, given = what_runs(rest[k:], cwd, functions) if rest[k:] else ("", [])
+        # (xargs adds words that are not known.)
+        return kind, given + [UNKNOWN] if kind and name == "xargs" else given
+    if name in SHELLS or first in ("source", "."):
+        k = 0
+        while k < len(rest) and rest[k][:1] in ("-", "+"):
+            # (`-c`: its script was read as commands. `-n` runs nothing.)
+            if re.fullmatch(r"-\w*[cn]\w*", rest[k]):
+                return "", []
+            k += 2 if rest[k] in ("-o", "+o", "-O", "+O") else 1
+        path = shell_script(rest[k], cwd, True) if k < len(rest) else ""
+        return ("script", [path] + rest[k + 1:]) if path else ("", [])
+    path = shell_script(first, cwd, False) if "/" in first else ""
+    return ("script", [path] + rest) if path else ("", [])
 
 
-def refused(args: list, cwd: str) -> str:
+def refused(args: list, cwd: str) -> tuple:
     """Which of the three forms a cargo call is (its arguments), as a
-    phrase, or ''."""
-    k = 0
+    phrase, and the checkout; or ('', '')."""
+    no, k = ("", ""), 0
     while k < len(args) and args[k][:1] in ("-", "+"):
         if args[k] == "-C" and k + 1 < len(args):
-            cwd = os.path.join(cwd, args[k + 1])
+            cwd = moved(cwd, args[k + 1])
         k += 2 if args[k] in GLOBAL_VALUE else 1
     sub, args = args[k:k + 1], args[k + 1:]
     nextest = sub == ["nextest"]
     if nextest:
         if args[:1] not in (["run"], ["r"]):
-            return ""
+            return no
         args = args[1:]
     elif sub not in (["test"], ["t"]):
-        return ""
+        return no
 
     given, flags, names, k = {}, set(), [], 0
     harness = args[args.index("--") + 1:] if "--" in args else []
     args = args[:args.index("--")] if "--" in args else args
+
+    def option(name: str, value: str) -> None:
+        nonlocal k
+        if value is None:
+            value = args[k] if k < len(args) else ""
+            k += 1
+        given.setdefault({"-p": "--package"}.get(name, name), []).append(value)
+
     while k < len(args):
         w = args[k]
         k += 1
         name, eq, value = w.partition("=")
-        if len(w) > 2 and w[0] == "-" and w[1] in SHORT_VALUE:
-            name, eq, value = w[:2], "=", w[2:].lstrip("=")
-        if name in LONG_VALUE or (len(name) == 2 and name[0] == "-" and name[1] in SHORT_VALUE):
-            if not eq:
-                value = args[k] if k < len(args) else ""
-                k += 1
-            given.setdefault({"-p": "--package"}.get(name, name), []).append(value)
-        elif w.startswith("-"):
+        if name in LONG_VALUE:
+            option(name, value if eq else None)
+        elif w.startswith("--"):
             flags.add(w)
-        else:
+        elif w.startswith("-"):
+            # (`-qp NAME`: short options together.)
+            for j, letter in enumerate(w[1:], 2):
+                if letter in SHORT_VALUE:
+                    option("-" + letter, w[j:].lstrip("=") or None)
+                    break
+                flags.add("-" + letter)
+        elif known(w):
             names.append(w)
+        else:
+            # (It may hold any option.)
+            return no
     k = 0
     while k < len(harness):
         w = harness[k]
@@ -180,78 +236,153 @@ def refused(args: list, cwd: str) -> str:
 
     # (Compiled and not run, listed, or its help.)
     if flags & {"--no-run", "-h", "--help", "harness --list", "harness --help", "harness -h"}:
-        return ""
+        return no
     if "--manifest-path" in given:
-        cwd = os.path.join(cwd, os.path.dirname(os.path.expanduser(given["--manifest-path"][-1])))
-    if not checkout_of(cwd):
-        return ""
+        cwd = moved(cwd, os.path.dirname(given["--manifest-path"][-1]) or ".")
+    checkout = checkout_of(cwd) if cwd is not None else ""
+    if not checkout:
+        return no
 
     call = "cargo nextest run" if nextest else "cargo test"
     packages, tests = given.get("--package", []), given.get("--test", [])
     if flags & {"--workspace", "--all"}:
         packages = []
+        if any(fnmatch.fnmatchcase("quarz-cli", p) for p in given.get("--exclude", [])):
+            return no
+    elif not packages:
+        # (In a crate's directory, that crate.)
+        crate = above(cwd, "Cargo.toml")
+        if os.path.dirname(crate) == os.path.join(checkout, "crates"):
+            packages = [os.path.basename(crate)]
     # (`quarz-cli@0.1.0`, `path+file:...#quarz-cli`, `quarz-*`.)
-    of_cli = not packages or any(
-        fnmatch.fnmatchcase("quarz-cli", re.split(r"[@:]", p.split("#")[-1])[0]) for p in packages)
-    if not of_cli:
-        return ""
+    if packages and not any(
+            fnmatch.fnmatchcase("quarz-cli", re.split(r"[@:]", p.split("#")[-1])[0]) for p in packages):
+        return no
     every = bool(flags & {"--tests", "--all-targets"})
     if every or not tests:
+        # (These name targets that are not integration tests.)
+        if not every and (flags & {"--lib", "--bins", "--doc", "--examples", "--benches"}
+                          or any(given.get(o) for o in ("--bin", "--example", "--bench"))):
+            return no
         if not packages:
-            return f"`{call}` with no `-p` and no `--test` runs the full suite"
-        if not every and (given.get("--bin") or flags & {"--bins", "--lib", "--doc"}):
-            return ""
-        return f"`{call} -p quarz-cli` with no `--test` runs every one of its test binaries"
+            return f"`{call}` with no `-p` and no `--test` runs the full suite", checkout
+        return f"`{call} -p quarz-cli` with no `--test` runs every one of its test binaries", checkout
     whole = [b for b in WHOLE if any(fnmatch.fnmatchcase(b, t) for t in tests)]
     if whole and not names:
-        return f"`{call} --test {whole[0]}` with no test's name runs the whole binary"
-    return ""
+        return f"`{call} --test {whole[0]}` with no test's name runs the whole binary", checkout
+    return no
 
 
-def find(cmd: str, cwd: str, commands_of, args: list = (), depth: int = 0) -> str:
-    """The first refused call `cmd` makes, as a phrase, or ''.
-    (`commands_of`: a command's text as its commands, each its words;
-    `args`: the arguments of the script `cmd` is the text of.)"""
-    # (`${X}` as `$X`: the scanner keeps the name of the latter only.)
-    text = re.sub(r"(?<!\\)\$\{(\w+)\}", r"$\1", cmd)
-    env = {str(n): [a] for n, a in enumerate(args, 1)}
-    for raw in commands_of(text):
-        while raw and raw[0] in BEFORE:
-            raw = raw[1:]
-        if raw[:1] == ["for"] and raw[2:3] == ["in"]:
-            env[raw[1]] = [v for ws in expand(raw[3:], env) for v in ws] or [""]
-            continue
-        # Assignments: a command of its own, or `export X=...`.
-        given = raw[1:] if raw[:1] and raw[0] in DECLARE else raw
-        if given and all(ASSIGN.fullmatch(w) or w == UNKNOWN for w in given):
-            for n, w in enumerate(given):
-                m = ASSIGN.fullmatch(w)
-                if not m:
-                    continue
-                value = [" ".join(ws) for ws in expand([m.group(2)], env)]
-                if UNKNOWN in w or given[n + 1:n + 2] == [UNKNOWN]:
-                    env.pop(m.group(1), None)
-                else:
-                    env[m.group(1)] = value
-            continue
-        if any(w in ("$@", "$*") for w in raw):
-            raw = [x for w in raw for x in (args if w in ("$@", "$*") else [w])]
-        for words in expand(raw, env):
-            if words[:1] in (["cd"], ["pushd"]) and len(words) > 1:
-                # (One that is not there, or not known, changes nothing.)
-                to = os.path.join(cwd, os.path.expanduser(words[-1]))
-                if UNKNOWN not in to and os.path.isdir(to):
-                    cwd = to
+def moved(cwd: str, to: str) -> str:
+    """The directory `cd to` leads to from `cwd`; None when not known."""
+    to = os.path.expanduser(re.sub(r"^\$HOME(?=/|$)", "~", to))
+    if not known(to) or (cwd is None and not os.path.isabs(to)):
+        return None
+    to = os.path.join(cwd or "/", to)
+    return to if os.path.isdir(to) else None
+
+
+class Finder:
+    """One call's search. `commands_of` gives a text's commands, each its
+    words."""
+
+    def __init__(self, commands_of) -> None:
+        self.commands_of = commands_of
+        self.bytes, self.until = MAX_BYTES, time.monotonic() + MAX_SECONDS
+        self.seen = set()
+
+    def find(self, cmd: str, cwd: str, args: list = (), depth: int = 0) -> tuple:
+        """The first refused call `cmd` makes, as a phrase, and its
+        checkout; or ('', ''). (`args`: those of the script `cmd` is.)"""
+        if "cargo" not in cmd and "sh" not in cmd and "/" not in cmd:
+            return "", ""
+        self.bytes -= len(cmd)
+        if self.bytes < 0:
+            return "", ""
+        # (`${X}` as `$X`: the scanner keeps the name of the latter only,
+        # and writes `$x` for any other `${...}`: a variable `x` of the
+        # call is told apart as `x__`.)
+        text = re.sub(r"(?<!\\)\$\{(\w+)\}", r"$\1", cmd)
+        text = re.sub(r"\$x(?!\w)", "$x__", text)
+        # An array's words are not commands; its value is not followed.
+        text = re.sub(r"(?m)(^|[\s;])(\w+\+?)=\([^()]*\)", r"\1\2=$_", text)
+        functions = set(FUNCTION.findall(text))
+        args, env, before, touched = list(args), {}, cwd, set()
+        # (In a function `$1` is the function's.)
+        params = not functions
+
+        def key(name: str) -> str:
+            return "x__" if name == "x" else name
+
+        for raw in self.commands_of(text):
+            if time.monotonic() > self.until:
+                return "", ""
+            while raw and raw[0] in BEFORE:
+                raw = raw[1:]
+            if params:
+                env.update((str(n), [a]) for n, a in enumerate(args, 1))
+            if raw[:1] == ["shift"] or raw[:2] == ["set", "--"]:
+                for n in range(1, len(args) + 1):
+                    env.pop(str(n), None)
+                step = int(raw[1]) if raw[1:2] and raw[1].isdigit() else 1
+                args = args[step:] if raw[0] == "shift" else expand(raw[2:], env)[0]
                 continue
-            kind, rest = what_runs(words, cwd)
-            if kind == "cargo":
-                reason = refused(rest, cwd)
-                if reason:
-                    return reason
-            elif kind == "script" and depth < 4 and not os.path.realpath(rest[0]).endswith("/" + ALLOWED_SCRIPT):
-                with open(rest[0], "rb") as f:
-                    inner = f.read(500_000).decode("utf-8", "replace")
-                reason = find(inner, cwd, commands_of, rest[1:], depth + 1)
-                if reason:
-                    return f"{reason} (in {os.path.basename(rest[0])})" if " (in " not in reason else reason
-    return ""
+            if raw[:1] == ["for"] and raw[2:3] == ["in"]:
+                env[key(raw[1])] = [v for ws in expand(raw[3:], env) for v in ws] or [""]
+                continue
+            # Assignments: a command of its own, or `export X=...`.
+            given = raw[1:] if raw[:1] and raw[0] in DECLARE else raw
+            if given and all(ASSIGN.fullmatch(w) for w in given):
+                for w in given:
+                    name, plus, value = ASSIGN.fullmatch(w).groups()
+                    name = key(name)
+                    values = [" ".join(ws) for ws in expand([value], env)]
+                    if plus:
+                        values = [a + b for a in env.get(name, [UNKNOWN]) for b in values]
+                    if len(values) <= 64 and all(known(v) and len(v) <= MAX_VALUE for v in values):
+                        env[name] = values
+                    else:
+                        env.pop(name, None)
+                continue
+            if params and any(w in ("$@", "$*") for w in raw):
+                raw = [x for w in raw for x in (args if w in ("$@", "$*") else [w])]
+            for words in expand(raw, env):
+                if words[:1] in (["cd"], ["pushd"], ["popd"]):
+                    back = words[0] == "popd" or words[1:] == ["-"]
+                    cwd, before = before if back else moved(cwd, words[-1] if words[1:] else "~"), cwd
+                    continue
+                kind, rest = what_runs(words, cwd, functions)
+                if kind == "cargo":
+                    reason, checkout = refused(rest, cwd)
+                    if reason:
+                        return reason, checkout
+                elif kind == "script":
+                    reason, checkout = self.script(cmd, rest, cwd, touched, depth)
+                    if reason:
+                        return reason, checkout
+                elif words and os.path.basename(words[0]) not in LOOKING:
+                    touched.update(os.path.basename(w) for w in words)
+        return "", ""
+
+    def script(self, cmd: str, words: list, cwd: str, touched: set, depth: int) -> tuple:
+        """The first refused call of the script `words[0]`, run with the
+        arguments that follow."""
+        path, args = words[0], words[1:]
+        real, name = os.path.realpath(path), os.path.basename(path)
+        # (One the call itself changes is not yet what will run.)
+        written = re.search(r">\|?\s*['\"]?[^\s;&|<>'\"]*" + re.escape(name) + r"\b", cmd)
+        if (depth >= MAX_DEPTH or real.endswith(ALLOWED_SCRIPT) or name in touched or written
+                or (real, cwd, *args) in self.seen or os.path.getsize(path) > MAX_BYTES):
+            return "", ""
+        self.seen.add((real, cwd, *args))
+        with open(path, "rb") as f:
+            text = f.read(MAX_BYTES).decode("utf-8", "replace")
+        # (What runs depends on an argument: not followed.)
+        if re.search(r"\bcase\s+[\"']?\$\{?[1-9@*]", text):
+            return "", ""
+        text = re.sub(r"\$\(dirname (?:--\s+)?[\"']?(?:\$0|\$\{?BASH_SOURCE(?:\[0\]\})?)[\"']?\)",
+                      lambda m: os.path.dirname(os.path.abspath(path)), text)
+        reason, checkout = self.find(text, cwd, args, depth + 1)
+        if reason and " (in " not in reason:
+            reason += f" (in {name})"
+        return reason, checkout

@@ -424,13 +424,19 @@ def check(data: dict) -> None:
              f"`<<'{expanding[0]}'` so that the text stays text.")
 
     def commands_of(text: str) -> list:
+        # (The scanner puts a space on each side of a substitution, which
+        # would part `B=$(x)` and `$(pwd)/t` into words.)
         scanner = Recording(text)
-        return commands(scanner.code(), scanner.quoted)
+        code = scanner.code().replace(" " + SUB, SUB).replace(SUB_END + " ", SUB_END)
+        return commands(code, scanner.quoted)
 
-    reason = cargotests.find(cmd, cwd, commands_of)
+    reason, checkout = cargotests.Finder(commands_of).find(cmd, cwd)
     if reason:
-        deny(f"{reason}, which is CI's to do. Run `tools/local-checks.sh`: it picks the "
-             "checks from the changed files. To reproduce a CI failure, name the one "
+        script = "tools/local-checks.sh"
+        how = (f"Run `{script}`: it picks the checks from the changed files."
+               if os.path.isfile(os.path.join(checkout, script))
+               else "Run the test binaries of the areas the change belongs to, by name.")
+        deny(f"{reason}, which is CI's to do. {how} To reproduce a CI failure, name the one "
              "test: `cargo test -p quarz-cli --test build -- --exact NAME`.", "local-checks")
 
 

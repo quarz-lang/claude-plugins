@@ -4,7 +4,14 @@ Exits 1 when a case does not come out as expected."""
 import json, os, subprocess, sys, tempfile
 HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflow-guard.py")
 URL = "https://claude.ai/code/session_01ABCdef"
-QUARZ = {"crates/quarz-cli/Cargo.toml": ""}
+QUARZ = {"Cargo.toml": "", "crates/quarz-cli/Cargo.toml": "", "crates/quarz-types/Cargo.toml": "", "other/Cargo.toml": ""}
+
+
+def quarz(**scripts):
+    """QUARZ with the scripts `NAME.sh`."""
+    return dict(QUARZ, **{f"{name}.sh": text for name, text in scripts.items()})
+
+
 CASES = [
     # 1. Staging everything.
     ('git add -A', "deny"),
@@ -390,6 +397,71 @@ CASES = [
     ('cargo -C wt test', "deny", {"wt/crates/quarz-cli/Cargo.toml": ""}),
     ('cd other && cargo test', "pass", {"other/Cargo.toml": "", "wt/crates/quarz-cli/Cargo.toml": ""}),
     ('cd /tmp && cargo test', "pass", QUARZ),
+    # --- Found by the review of rule 5's first version. ---
+    # A crate's directory is that crate.
+    ('cd crates/quarz-types && cargo test', "pass", QUARZ),
+    ('cargo test --manifest-path crates/quarz-types/Cargo.toml', "pass", QUARZ),
+    ('cd crates/quarz-cli && cargo test', "deny", QUARZ),
+    ('cd crates/quarz-types && cargo test --workspace', "deny", QUARZ),
+    # Words that are not known may be options.
+    ('cargo test $ARGS', "pass", QUARZ),
+    ('while read -r a; do cargo test $a; done < list', "pass", QUARZ),
+    ("cargo test $(printf -- '-p %s ' a b)", "pass", QUARZ),
+    ('args=(-p quarz-types); cargo test "${args[@]}"', "pass", QUARZ),
+    ('cmd=(cargo test); cmd+=(-p quarz-types); "${cmd[@]}"', "pass", QUARZ),
+    ('A=; A+=" -p quarz-types"; cargo test $A', "pass", QUARZ),
+    ('A="--test"; A+=" std"; cargo test $A', "deny", QUARZ),
+    ('bash g.sh a -p quarz-types', "pass", quarz(g='cargo test "${@:2}"\n')),
+    ('ls | xargs cargo test', "pass", QUARZ),
+    ('for x in std; do cargo test --test ${T:-repl}; done', "pass", QUARZ),
+    ('for x in std; do cargo test --test $x; done', "deny", QUARZ),
+    # Functions, `set --`, `shift`.
+    ('t() { cargo test "$@"; }; t -p quarz-types', "pass", QUARZ),
+    ('t() { cargo test $1; }; t --test=repl', "pass", QUARZ),
+    ('set -- -p quarz-types; cargo test "$@"', "pass", QUARZ),
+    ('set -- --test std; cargo test "$@"', "deny", QUARZ),
+    ('bash g.sh std', "pass", quarz(g='t() { cargo test --test "$1"; }; t repl\n')),
+    ('bash g.sh std', "deny", quarz(g='b=$1; shift; cargo test --test "$b" "$@"\n')),
+    ('bash g.sh std one', "pass", quarz(g='b=$1; shift; cargo test --test "$b" "$@"\n')),
+    ('bash g.sh', "deny", quarz(g='run() { timeout 600 "$@"; }\nrun cargo test --test std\n')),
+    ('bash g.sh', "pass", quarz(g='run() { timeout 600 "$@"; }\nrun cargo test --test repl\n')),
+    # A directory that is not known, or not there.
+    ('cd $W && cargo test', "pass", QUARZ),
+    ('cd "$(mktemp -d)" && cargo test', "pass", QUARZ),
+    ('git clone U nope && cd nope && cargo test', "pass", QUARZ),
+    ('cd $W; cd - && cargo test', "deny", QUARZ),
+    ('cd other && ls && cd .. && cargo test', "deny", QUARZ),
+    ('pushd other && popd && cargo test', "deny", QUARZ),
+    ('bash tools/g.sh', "deny", dict(QUARZ, **{"tools/g.sh": 'cd "$(dirname "$0")/.."\ncargo test\n'})),
+    ('bash other/g.sh', "pass", {"q/crates/quarz-cli/Cargo.toml": "", "other/g.sh": 'cd "$(dirname "$0")"\ncargo test\n'}),
+    # Scripts named and not run, or rewritten by the call.
+    ('bash -n g.sh', "pass", quarz(g='#!/bin/sh\ncargo test\n')),
+    ('timeout 5 cat ./g.sh', "pass", quarz(g='#!/bin/sh\ncargo test\n')),
+    ('ls | xargs grep foo ./g.sh', "pass", quarz(g='#!/bin/sh\ncargo test\n')),
+    ('chmod +x ./g.sh && ./g.sh', "deny", quarz(g='#!/bin/sh\ncargo test\n')),
+    ("cat > g.sh <<'EOF'\ncargo test --test repl\nEOF\nbash g.sh", "pass", quarz(g='cargo test\n')),
+    ("sed -i 's/std/repl/' g.sh && bash g.sh", "pass", quarz(g='cargo test --test std\n')),
+    ('bash g.sh lint', "pass", quarz(g='case $1 in lint) cargo clippy;; test) cargo test;; esac\n')),
+    # A runner's own command only.
+    ('timeout 10 grep -rn cargo test', "pass", QUARZ),
+    ("find . -name '*.md' | xargs grep -l cargo test", "pass", QUARZ),
+    ('timeout -k 5 60 nice -n 10 cargo test', "deny", QUARZ),
+    ('flock /tmp/lock cargo test', "deny", QUARZ),
+    ('perf stat -e cycles:u cargo test --test std', "deny", QUARZ),
+    ('rustup run 1.96 cargo test', "deny", QUARZ),
+    ('timeout 60 $PIN cargo test', "deny", QUARZ),
+    # Short options together; targets that are not integration tests.
+    ('cargo test -qp quarz-types', "pass", QUARZ),
+    ('cargo test -qp quarz-cli', "deny", QUARZ),
+    ('cargo test --lib', "pass", QUARZ),
+    ('cargo test --doc', "pass", QUARZ),
+    ('cargo test --workspace --exclude quarz-cli', "pass", QUARZ),
+    ('cargo test --lib --tests', "deny", QUARZ),
+    # A substitution inside a word.
+    ('CARGO_TARGET_DIR=$(pwd)/t cargo test', "deny", QUARZ),
+    ('B=`x` cargo test', "deny", QUARZ),
+    ('cargo test --target-dir $(pwd)/t --test std', "deny", QUARZ),
+    ('cargo test -j $(nproc) --test std', "deny", QUARZ),
     # Not a command at all.
     ('ls', "pass"),
     ('', "pass"),

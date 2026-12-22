@@ -2,7 +2,7 @@
 """PreToolUse guard for Bash (the workflow plugin; see its pull-requests
 skill).
 
-Denies four mistakes the repositories' rules name, which prose did not
+Denies five mistakes the repositories' rules name, which prose did not
 prevent:
 1. Staging everything: `git add -A`, `--all`, a pathspec that names the
    whole tree (`.`, `./`, `*`, `:/`, ...) and `git commit -a`: files are
@@ -20,6 +20,10 @@ prevent:
    `$(`, in a call that runs `gh` or `git commit`: the shell runs that
    text (a description's `` `cargo test` `` ran the suite). `<<'EOF'`
    keeps it text.
+5. In a checkout of quarz, the tests its CI runs: `cargo test` with no
+   package or test binary named, `-p quarz-cli` with no `--test`, and
+   `--test build` or `--test std` with no test's name
+   (`cargotests.py`).
 Anything else passes. On any problem the hook lets the call through: it
 never fails a call it could not read.
 
@@ -35,6 +39,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cargotests  # noqa: E402
 from shellscan import HEREDOC, Scanner  # noqa: E402
 
 SESSION = re.compile(r"(?i:claude-session:)|claude\.ai/code/session_")
@@ -47,12 +52,12 @@ EXPANDS = re.compile(r"(?<!\\)(?:`|\$\((?!\())")
 SUB, SUB_END, STR, STR_END, UNKNOWN = "\x04", "\x05", "\x02", "\x03", "\x01"
 
 
-def deny(reason: str) -> None:
+def deny(reason: str, skill: str = "pull-requests") -> None:
     print(json.dumps({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": f"{reason} See the pull-requests skill.",
+            "permissionDecisionReason": f"{reason} See the {skill} skill.",
         }
     }))
     sys.exit(0)
@@ -417,6 +422,16 @@ def check(data: dict) -> None:
         deny(f"The heredoc `<<{expanding[0]}` has an unquoted delimiter and its body "
              "holds a backquote or `$(`, which the shell would run: write "
              f"`<<'{expanding[0]}'` so that the text stays text.")
+
+    def commands_of(text: str) -> list:
+        scanner = Recording(text)
+        return commands(scanner.code(), scanner.quoted)
+
+    reason = cargotests.find(cmd, cwd, commands_of)
+    if reason:
+        deny(f"{reason}, which is CI's to do. Run `tools/local-checks.sh`: it picks the "
+             "checks from the changed files. To reproduce a CI failure, name the one "
+             "test: `cargo test -p quarz-cli --test build -- --exact NAME`.", "local-checks")
 
 
 def main() -> None:

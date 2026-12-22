@@ -19,7 +19,12 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
     or a command substitution, the whole call is searched as well;
   - `gh pr create` without `--draft`;
   - a heredoc with an unquoted delimiter whose body holds a backquote
-    or `$(`, in a call that runs `gh` or `git commit`.
+    or `$(`, in a call that runs `gh` or `git commit`;
+  - in a checkout of quarz, the tests its CI runs
+    (`hooks/cargotests.py`): `cargo test` or `cargo nextest run` with no
+    `-p` and no `--test`, `-p quarz-cli` with no `--test`, and `--test
+    build` or `--test std` with no test's name. The message names
+    `tools/local-checks.sh`, which itself passes.
 
   It tells the code that runs from quoted text, comments and heredoc
   bodies with the long-jobs guard's scanner (`hooks/shellscan.py`),
@@ -32,6 +37,17 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
   through whatever it cannot read: it is a guard against slips, not
   against someone working around it (`gh api`, `eval`, `ssh`, an alias,
   a script file are not looked into).
+
+  For the last rule it reads more: a variable the call assigns or a
+  `for` goes over, and the shell script a command runs (`bash FILE`,
+  `./FILE`, `source FILE`), with its arguments. Not seen: a script the
+  same call writes, a script in another language, `make` or another
+  program that starts cargo (`cargo watch -x test`, an alias), a script
+  fed on standard input, a test binary run by its path
+  (`target/debug/deps/std-...`), a name given that matches many tests,
+  and a value from the environment or a substitution. The directory is
+  that of the last `cd` before the command whose target the text shows;
+  one in a subshell counts for what follows it too.
 
 - A `PreToolUse` hook on Write, Edit and MultiEdit
   (`hooks/quarz-style-guard.py`) that refuses what a call would add to a

@@ -47,12 +47,13 @@ and issues, kept in one place instead of in each `CLAUDE.md`.
   in another language; a value from the environment, a substitution, an
   array or a function's arguments; what a branch of an `if` or a `case`
   runs or assigns, and the same after `[ ... ] &&` (a `cargo test` in an
-  `if`'s own condition is seen); the directory after a `cd` to such a
-  value; `make`, `eval`, `cargo watch -x test`, an alias; a test binary
-  run by its path (`target/debug/deps/std-...`); a name that matches
-  many tests; and what is beyond 200 kB of text (the command and its
-  scripts) or 3 seconds. A `cd` in a subshell counts for what follows it
-  too, so that a call after it can be read in the wrong directory.
+  `if`'s own condition is seen), nor what follows an `exit 0` or an
+  `exec` in one; the directory after a `cd` to such a value; `make`,
+  `eval`, `cargo watch -x test`, an alias; a test binary run by its path
+  (`target/debug/deps/std-...`); a name that matches many tests; and
+  what is beyond 200 kB of text (the command and its scripts) or 3
+  seconds. A `cd` in a subshell `(...)` counts for what follows it too,
+  so that a call after it can be read in the wrong directory.
 
 - A `PreToolUse` hook on Write, Edit and MultiEdit
   (`hooks/quarz-style-guard.py`) that refuses what a call would add to a

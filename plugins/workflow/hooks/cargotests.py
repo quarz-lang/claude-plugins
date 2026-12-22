@@ -28,6 +28,9 @@ import time
 UNKNOWN = "\x01"
 # The word `commands_of` puts first in a command that follows `&&`, `||`.
 LINK = "\x06"
+# The commands it puts before and after those of a substitution, which
+# come before the command that holds it.
+OPEN, CLOSE = "\x07", "\x0e"
 # Commands whose answer chooses what the rest of an `&&`/`||` list does.
 # (`0`: an arithmetic command, as the scanner writes it.)
 TESTS = {"[", "[[", "test", "grep", "0"}
@@ -86,6 +89,21 @@ LONG_VALUE = {
 # The test program's own options (after `--`) that take a value.
 HARNESS_VALUE = {"--skip", "--test-threads", "--format", "--color", "--logfile",
                  "--shuffle-seed", "-Z"}
+
+
+def linked_code(code: str) -> str:
+    """The scanner's code with `&&` and `||` as `LINK`, and a subshell
+    after one as a group in braces."""
+    code = re.sub(r"(?:&&|\|\|)\s*", f" ; {LINK} ", code)
+    at = code.find(LINK + " (")
+    while at >= 0:
+        depth, end = 1, at + 3
+        while end < len(code) and depth:
+            depth += {"(": 1, ")": -1}.get(code[end], 0)
+            end += 1
+        code = f"{code[:at]}{LINK} {{ {code[at + 3:end - 1]} ; }} {code[end:]}"
+        at = code.find(LINK + " (", at + 3)
+    return code
 
 
 def known(word: str) -> bool:
@@ -339,16 +357,20 @@ class Finder:
         args, env, before, touched = list(args), {}, cwd, []
         # (In a function `$1` is the function's.)
         params = not functions
+        names = set(functions)
         # Whether a function of the call runs its arguments.
         if not any("$@" in c and (c[0] == "$@" or os.path.basename(c[0]) in RUNNERS)
-                   for c in ([w for w in c if w not in BEFORE and not ASSIGN.fullmatch(w)] for c in commands)):
+                   for c in ([w for w in c if w not in BEFORE and w != LINK and not ASSIGN.fullmatch(w)] for c in commands)):
             functions = set()
-        # The `if`, `case` and loops around: the kind, whether an `if` is
-        # still in its condition, and whether cargo tests ran in it.
-        around = []
+        # What is around: "if", "case", "group" (one that a test chose) or
+        # "plain" (a loop, other braces), and whether an `if` is still in
+        # its condition.
+        around, last = [], []
         # Whether a test chose this `&&`/`||` list's rest; whether what is
-        # left may not run (`if ...; then cargo test ...; exit; fi`).
+        # left may not run (`if ...; then ...; exit 0; fi`).
         chosen = left = False
+        # What a substitution, and a function's body, leaves as it was.
+        outside, body = [], None
 
         def key(name: str) -> str:
             return "x__" if name == "x" else name
@@ -362,31 +384,55 @@ class Finder:
         for raw in commands:
             if time.monotonic() > self.until:
                 return "", ""
+            if raw == [OPEN]:
+                outside.append((chosen, cwd, before, around))
+                chosen, around = False, list(around)
+                continue
+            if raw == [CLOSE]:
+                if outside:
+                    chosen, cwd, before, around = outside.pop()
+                continue
+            if raw == [UNKNOWN]:
+                # (A quoted string's substitution, a word of what follows.)
+                continue
             linked = raw[:1] == [LINK]
             raw = raw[1:] if linked else raw
             chosen = chosen and linked
             while raw and raw[0] in BEFORE:
                 word, raw = raw[0], raw[1:]
                 if word == "if":
-                    around.append(["if", True, False])
+                    around.append(["if", True])
                 elif word in ("while", "until"):
-                    around.append(["loop", False, False])
+                    around.append(["plain", False])
+                elif word == "{":
+                    around.append(["group" if chosen else "plain", False])
+                    if body is None and last and last[0] in names:
+                        body = (len(around), cwd, before)
                 elif word in ("then", "elif", "else") and around:
                     # (An `elif`'s condition runs perhaps, like a branch.)
                     around[-1][1] = False
-                elif word in ("fi", "done") and around:
-                    around.pop()
+                elif word in ("fi", "done", "}") and around:
+                    # (After a group a test chose, the list may go on.)
+                    if body and word == "}" and len(around) == body[0]:
+                        (_, cwd, before), body = body, None
+                    chosen = around.pop()[0] == "group"
+            last = raw
+            if raw[:1] == ["function"] and raw[2:3] == ["{"]:
+                around.append(["plain", False])
+                body = body or (len(around), cwd, before)
+                raw = raw[3:]
             if raw[:1] == ["case"]:
-                around.append(["case", False, False])
+                around.append(["case", False])
                 continue
             if raw[:1] == ["esac"]:
                 if around:
                     around.pop()
                 continue
-            branch = chosen or left or any(kind != "loop" and not cond for kind, cond, _ in around)
+            branch = chosen or left or any(kind != "plain" and not cond for kind, cond in around)
             if raw and (raw[0] in TESTS or (len(raw) == 1 and VAR.fullmatch(raw[0]))):
                 chosen = True
-            if raw[:1] in (["exit"], ["return"]) and any(k != "loop" and ran for k, _, ran in around):
+            # (A failure's exit, `exit 1`, says nothing of the usual run.)
+            if branch and (raw in (["exit"], ["exit", "0"]) or (raw[:1] == ["exec"] and len(raw) > 1)):
                 left = True
             if params:
                 env.update((str(n), [a]) for n, a in enumerate(args, 1))
@@ -400,7 +446,7 @@ class Finder:
                 args = args[step:] if raw[0] == "shift" else expand(raw[2:], env)[0]
                 continue
             if raw[:1] in (["for"], ["select"]):
-                around.append(["loop", False, False])
+                around.append(["plain", False])
                 values = [v for ws in expand(raw[3:], env) for v in ws] or [""]
                 if raw[0] == "for" and raw[2:3] == ["in"] and len(values) <= 64 and all(len(v) <= MAX_VALUE for v in values):
                     env[key(raw[1])] = values
@@ -444,8 +490,6 @@ class Finder:
                     cwd, before = (None if branch and to != cwd else to), cwd
                     continue
                 kind, rest = what_runs(words, cwd, functions)
-                if kind == "cargo" and around and {"test", "t", "nextest"}.intersection(rest):
-                    around[-1][2] = True
                 if kind == "cargo" and not branch:
                     reason, checkout = refused(rest, cwd)
                     if reason:
